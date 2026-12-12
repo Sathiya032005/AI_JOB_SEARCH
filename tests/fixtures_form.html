@@ -1,0 +1,14 @@
+<!doctype html><html><body>
+<h1>Backend Engineer - Acme</h1>
+<form id="app" onsubmit="event.preventDefault(); document.body.innerHTML='<h2>Thank you for applying! Application ID: ACME-12345</h2>'">
+  <label for="fn">Full name *</label><input id="fn" name="full_name" required>
+  <label for="em">Email *</label><input id="em" name="email" type="email" required>
+  <label for="sal">What is your expected CTC?</label><input id="sal" name="ctc" required>
+  <fieldset><legend>Are you willing to relocate?</legend>
+    <label><input type="radio" name="reloc" value="y" required> Yes</label>
+    <label><input type="radio" name="reloc" value="n"> No</label></fieldset>
+  <label for="auth">Are you legally authorized to work in India?</label>
+  <select id="auth" name="auth" required><option value="">--</option><option>Yes</option><option>No</option></select>
+  <label for="cv">Resume/CV</label><input id="cv" type="file" name="resume">
+  <button type="submit">Submit application</button>
+</form></body></html>

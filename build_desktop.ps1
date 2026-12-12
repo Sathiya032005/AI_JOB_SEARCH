@@ -1,0 +1,12 @@
+﻿# Builds dist\JobPilot\JobPilot.exe (Windows desktop app).
+.venv\Scripts\python -m pip install -q --disable-pip-version-check -r requirements.txt -r requirements-build.txt
+if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+.venv\Scripts\pyinstaller --noconfirm --clean --windowed --log-level WARN --name JobPilot --distpath $(if ($env:DIST) { $env:DIST } else { "dist" }) `
+  --icon jobagent\static\icon.ico `
+  --add-data "jobagent\static;jobagent\static" `
+  --collect-all playwright --collect-all webview `
+  --hidden-import uvicorn.logging --hidden-import uvicorn.protocols.http.auto `
+  --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.lifespan.on `
+  jobpilot_desktop.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+Write-Host "Built: dist\JobPilot\JobPilot.exe"

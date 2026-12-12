@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobPilot · Application Assistant</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<meta name="theme-color" content="#3b5bdb">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --ink: #1c2330; --muted: #6b7484; --line: #e4e7ec;
+    --accent: #3b5bdb; --accent-soft: #edf1fe; --ok: #2f9e44; --ok-soft: #ebfbee;
+    --warn: #e67700; --warn-soft: #fff4e6; --bad: #c92a2a; --bad-soft: #fff5f5;
+    --radius: 10px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f131a; --panel:#171c25; --ink:#e6e9ef; --muted:#97a0b0; --line:#273041;
+      --accent:#748ffc; --accent-soft:#1d2540; --ok:#51cf66; --ok-soft:#14281b; --warn:#ffa94d;
+      --warn-soft:#2e2114; --bad:#ff8787; --bad-soft:#301818; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  h1,h2,h3 { margin:0; font-weight:600; }
+  h1 { font-size:20px; } h2 { font-size:16px; } h3 { font-size:14px; }
+  a { color:var(--accent); }
+  .muted { color:var(--muted); }
+  .small { font-size:12px; }
+  button, .btn { font:inherit; border:1px solid var(--line); background:var(--panel); color:var(--ink);
+    padding:7px 14px; border-radius:8px; cursor:pointer; display:inline-flex; align-items:center; gap:6px; text-decoration:none; }
+  button:hover { border-color:var(--muted); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--bad); }
+  button.ghost { border-color:transparent; background:transparent; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  input, select, textarea { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line);
+    border-radius:8px; padding:8px 10px; width:100%; }
+  input:focus, select:focus, textarea:focus { outline:2px solid var(--accent-soft); border-color:var(--accent); }
+  label.f { display:block; margin-bottom:12px; }
+  label.f > span { display:block; font-size:12px; font-weight:500; color:var(--muted); margin-bottom:4px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:20px; margin-bottom:16px; }
+  .row { display:flex; align-items:center; gap:10px; }
+  .spread { justify-content:space-between; }
+  .wrap { flex-wrap:wrap; }
+
+  /* layout */
+  .shell { display:grid; grid-template-columns:220px 1fr; min-height:100vh; }
+  nav.side { background:var(--panel); border-right:1px solid var(--line); padding:20px 12px; display:flex; flex-direction:column; gap:2px; }
+  .brand { font-weight:700; font-size:17px; padding:0 10px 18px; display:flex; align-items:center; gap:8px; }
+  .brand .logo { width:26px; height:26px; border-radius:7px; background:var(--accent); color:#fff; display:grid; place-items:center; font-size:14px; }
+  nav.side a { padding:8px 10px; border-radius:7px; color:var(--ink); text-decoration:none; display:flex; justify-content:space-between; }
+  nav.side a:hover { background:var(--bg); }
+  nav.side a.active { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+  nav.side .foot { margin-top:auto; padding:10px; font-size:12px; color:var(--muted); word-break:break-all; }
+  main { padding:28px 36px; max-width:1100px; width:100%; }
+  .page-head { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:20px; gap:16px; }
+
+  /* status pills */
+  .pill { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12px; font-weight:500; white-space:nowrap; background:var(--bg); color:var(--muted); }
+  .pill.ok { background:var(--ok-soft); color:var(--ok); }
+  .pill.warn { background:var(--warn-soft); color:var(--warn); }
+  .pill.bad { background:var(--bad-soft); color:var(--bad); }
+  .pill.info { background:var(--accent-soft); color:var(--accent); }
+  .badge { background:var(--warn); color:#fff; border-radius:99px; font-size:11px; padding:0 7px; font-weight:600; }
+
+  /* stats */
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; }
+  .stat b { display:block; font-size:24px; font-weight:600; }
+
+  /* table */
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; font-size:12px; font-weight:500; color:var(--muted); padding:8px 12px; border-bottom:1px solid var(--line); }
+  td { padding:12px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  tr.click { cursor:pointer; } tr.click:hover td { background:var(--bg); }
+  tr:last-child td { border-bottom:none; }
+
+  /* review */
+  .section { border-top:1px solid var(--line); padding-top:14px; margin-top:14px; }
+  dl.kv { display:grid; grid-template-columns:180px 1fr; gap:6px 16px; margin:8px 0 0; }
+  dl.kv dt { color:var(--muted); } dl.kv dd { margin:0; word-break:break-word; }
+  .check { display:flex; gap:8px; align-items:flex-start; padding:4px 0; }
+  .sticky-actions { position:sticky; bottom:0; background:var(--panel); border-top:1px solid var(--line); margin:16px -20px -20px; padding:14px 20px; border-radius:0 0 var(--radius) var(--radius); }
+
+  .q { padding:14px 0; border-bottom:1px solid var(--line); }
+  .q:last-child { border-bottom:none; }
+  .q .opts { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  .q .opts label { border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer; display:flex; gap:6px; align-items:center; }
+  .q .opts label:has(input:checked) { border-color:var(--accent); background:var(--accent-soft); }
+  .q .opts input { width:auto; }
+
+  /* steps */
+  .steps { display:flex; gap:0; margin:4px 0 20px; }
+  .steps div { flex:1; text-align:center; font-size:12px; color:var(--muted); padding-top:10px; border-top:3px solid var(--line); }
+  .steps div.done { border-color:var(--ok); color:var(--ok); }
+  .steps div.now { border-color:var(--accent); color:var(--accent); font-weight:600; }
+
+  /* overlay */
+  .overlay { position:fixed; inset:0; background:rgba(10,14,20,.45); display:grid; place-items:center; z-index:50; padding:20px; }
+  .modal { background:var(--panel); border-radius:12px; padding:24px; width:100%; max-width:480px; box-shadow:0 20px 50px rgba(0,0,0,.25); }
+  .toasts { position:fixed; right:20px; top:20px; display:flex; flex-direction:column; gap:8px; z-index:60; }
+  .toast { background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:8px; max-width:360px; box-shadow:var(--shadow); }
+  .toast.bad { background:var(--bad); color:#fff; }
+  .empty { text-align:center; padding:40px 20px; color:var(--muted); }
+  .drop { border:2px dashed var(--line); border-radius:var(--radius); padding:24px; text-align:center; cursor:pointer; }
+  .drop:hover { border-color:var(--accent); }
+  .login { min-height:100vh; display:grid; place-items:center; padding:20px; }
+  .login .card { width:100%; max-width:400px; }
+  .spinner { width:14px; height:14px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .7s linear infinite; display:inline-block; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (max-width:760px) {
+    .shell { grid-template-columns:1fr; grid-template-rows:auto 1fr; }
+    nav.side { flex-direction:row; align-items:center; overflow-x:auto; padding:8px; gap:4px; border-right:none; border-bottom:1px solid var(--line);
+      position:sticky; top:0; z-index:10; scrollbar-width:none; }
+    nav.side a { white-space:nowrap; flex:none; gap:6px; }
+    .brand { display:none; }
+    nav.side .foot { margin:0 0 0 auto; padding:8px 10px; flex:none; white-space:nowrap; }
+    nav.side .foot .em { display:none; }
+    .page-head { flex-wrap:wrap; }
+    button { white-space:nowrap; } main { padding:20px 16px; } .stats { grid-template-columns:1fr 1fr; } .grid2 { grid-template-columns:1fr; } dl.kv { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="toasts" id="toasts"></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const state = { token: localStorage.getItem('token'), email: localStorage.getItem('email'), page: 'dashboard', appId: null, unread: 0, otpOpen: false };
+
+async function api(path, opts = {}) {
+  const headers = opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' };
+  if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+  const res = await fetch(path, { ...opts, headers: { ...headers, ...(opts.headers || {}) },
+    body: opts.body && !(opts.body instanceof FormData) ? JSON.stringify(opts.body) : opts.body });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && state.token) { signOut(); throw new Error('Your session ended. Please sign in again.'); }
+  if (!res.ok) {
+    let msg = data.detail ?? res.statusText;
+    if (typeof msg !== 'string') msg = Array.isArray(msg) ? msg.map(d => d.msg).join('; ') : JSON.stringify(msg);
+    try { const o = JSON.parse(msg); if (o && typeof o === 'object') msg = Object.values(o).join('; '); } catch {}
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function toast(msg, bad = false) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (bad ? ' bad' : '');
+  t.textContent = msg;
+  $('#toasts').append(t);
+  while ($('#toasts').children.length > 3) $('#toasts').firstChild.remove();
+  setTimeout(() => t.remove(), bad ? 7000 : 4000);
+}
+
+async function busy(btn, fn) {
+  const html = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> ' + html;
+  try { return await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.innerHTML = html; }
+}
+
+const STATUS = {
+  queued: ['Queued', ''], auth_required: ['Sign-in needed', 'warn'], awaiting_otp: ['Waiting for code', 'warn'],
+  filling: ['Filling', 'info'], awaiting_answers: ['Needs your answers', 'warn'], awaiting_review: ['Ready to review', 'info'],
+  draft: ['Draft', ''], approved: ['Approved', 'info'], submitting: ['Submitting…', 'info'], submitted: ['Applied', 'ok'],
+  assisted: ['Finish on site', 'warn'], needs_attention: ['Needs attention', 'bad'], failed: ['Failed', 'bad'], cancelled: ['Cancelled', ''],
+};
+const pill = s => { const [t, c] = STATUS[s] || [s, '']; return `<span class="pill ${c}">${esc(t)}</span>`; };
+
+/* ---------------- login ---------------- */
+function signOut() { localStorage.removeItem('token'); localStorage.removeItem('email'); state.token = null; render(); }
+
+function renderLogin(mode = 'login') {
+  const reg = mode === 'register';
+  $('#app').innerHTML = `
+  <div class="login"><div class="card">
+    <div class="brand" style="padding:0 0 16px"><span class="logo">J</span> JobPilot</div>
+    <h1>${reg ? 'Create your account' : 'Welcome back'}</h1>
+    <p class="muted">${reg ? 'Your AI assistant for job applications. You approve every application before it is sent.' : 'Sign in to continue your applications.'}</p>
+    <form id="lf">
+      <label class="f"><span>Email</span><input name="email" type="email" required autofocus autocomplete="email"></label>
+      <label class="f"><span>Password${reg ? ' (at least 8 characters)' : ''}</span><input name="password" type="password" required minlength="${reg ? 8 : 1}" autocomplete="${reg ? 'new-password' : 'current-password'}"></label>
+      <button class="primary" style="width:100%;justify-content:center">${reg ? 'Create account' : 'Sign in'}</button>
+    </form>
+    <p class="small muted" style="text-align:center;margin:16px 0 0">${reg ? 'Already have an account?' : 'New here?'} <a href="#" id="sw">${reg ? 'Sign in' : 'Create an account'}</a></p>
+  </div></div>`;
+  $('#sw').onclick = e => { e.preventDefault(); renderLogin(reg ? 'login' : 'register'); };
+  $('#lf').onsubmit = async e => {
+    e.preventDefault();
+    await busy(e.submitter, async () => {
+      const r = await api(reg ? '/auth/register' : '/auth/login', { method: 'POST', body: { email: e.target.email.value, password: e.target.password.value } });
+      state.token = r.token; state.email = r.email;
+      localStorage.setItem('token', r.token); localStorage.setItem('email', r.email);
+      go(r.new ? 'profile' : 'dashboard');
+    });
+  };
+}
+
+/* ---------------- shell ---------------- */
+function go(page, appId = null) { state.page = page; state.appId = appId; render(); }
+
+function render() {
+  if (!state.token) return renderLogin();
+  const nav = [['dashboard', 'Applications'], ['profile', 'Profile & resume'], ['answers', 'Saved answers'], ['accounts', 'Connected accounts']];
+  $('#app').innerHTML = `
+  <div class="shell">
+    <nav class="side">
+      <div class="brand"><span class="logo">J</span> JobPilot</div>
+      ${nav.map(([k, t]) => `<a href="#" data-go="${k}" class="${state.page === k || (k === 'dashboard' && state.page === 'application') ? 'active' : ''}">${t}${k === 'dashboard' && state.unread ? `<span class="badge">${state.unread}</span>` : ''}</a>`).join('')}
+      <div class="foot"><span class="em">${esc(state.email)}<br></span><a href="#" id="logout">Sign out</a></div>
+    </nav>
+    <main id="main"><div class="empty"><span class="spinner"></span></div></main>
+  </div>`;
+  document.querySelectorAll('[data-go]').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.go); });
+  $('#logout').onclick = e => { e.preventDefault(); signOut(); };
+  ({ dashboard: pageDashboard, application: pageApplication, profile: pageProfile, answers: pageAnswers, accounts: pageAccounts })[state.page]()
+    .catch(e => { $('#main').innerHTML = `<div class="card"><b>Something went wrong.</b><p class="muted">${esc(e.message)}</p></div>`; });
+}
+
+/* ---------------- dashboard ---------------- */
+async function pageDashboard() {
+  const apps = await api('/me/applications');
+  const count = f => apps.filter(f).length;
+  const action = s => ['awaiting_answers', 'awaiting_review', 'auth_required', 'needs_attention', 'failed', 'assisted'].includes(s);
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Applications</h1><p class="muted">Nothing is submitted until you approve the final review.</p></div>
+      <button class="primary" id="add">+ Add job</button></div>
+    <div class="stats">
+      <div class="stat"><b>${apps.length}</b><span class="muted">Total</span></div>
+      <div class="stat"><b>${count(a => action(a.status))}</b><span class="muted">Need you</span></div>
+      <div class="stat"><b>${count(a => a.status === 'submitted')}</b><span class="muted">Applied</span></div>
+      <div class="stat"><b>${count(a => ['failed', 'needs_attention'].includes(a.status))}</b><span class="muted">Problems</span></div>
+    </div>
+    <div class="card" style="padding:0">
+      ${apps.length ? `<table><thead><tr><th>Role</th><th>Platform</th><th>Status</th><th></th></tr></thead><tbody>
+        ${apps.sort((a, b) => action(b.status) - action(a.status) || b.id - a.id).map(a => `
+        <tr class="click" data-id="${a.id}">
+          <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.company)}${a.location ? ' · ' + esc(a.location) : ''}</div></td>
+          <td class="muted">${esc(a.platform)}</td>
+          <td>${pill(a.status)}${a.pending ? ` <span class="small muted">${a.pending} question${a.pending > 1 ? 's' : ''}</span>` : ''}</td>
+          <td style="text-align:right">${action(a.status) ? '<span class="small" style="color:var(--accent)">Open →</span>' : ''}</td>
+        </tr>`).join('')}</tbody></table>`
+      : `<div class="empty"><h2>No applications yet</h2><p>Add a job link to start your first application.</p></div>`}
+    </div>`;
+  $('#add').onclick = addJobModal;
+  document.querySelectorAll('tr[data-id]').forEach(r => r.onclick = () => go('application', +r.dataset.id));
+}
+
+async function addJobModal() {
+  const resumes = await api('/me/resumes');
+  const ov = modal(`
+    <h2>Add a job</h2><p class="muted small">Paste the link to the job's application page.</p>
+    <form id="jf">
+      <label class="f"><span>Job link</span><input name="url" type="url" required placeholder="https://boards.greenhouse.io/…"></label>
+      <div class="grid2">
+        <label class="f"><span>Company</span><input name="company" required></label>
+        <label class="f"><span>Job title</span><input name="title" required></label>
+      </div>
+      <label class="f"><span>Location</span><input name="location"></label>
+      <label class="f"><span>Resume</span>${resumes.length
+        ? `<select name="resume_path">${resumes.map(r => `<option value="${esc(r.path)}">${esc(r.name)}</option>`).join('')}</select>`
+        : `<div class="muted small">No resume uploaded yet. Add one under Profile & resume.</div>`}</label>
+      <div class="row" style="justify-content:flex-end"><button type="button" data-close>Cancel</button>
+      <button class="primary">Add and prepare</button></div>
+    </form>`);
+  $('#jf', ov).onsubmit = async e => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    await busy(e.submitter, async () => {
+      const r = await api('/me/applications', { method: 'POST', body: { ...f, location: f.location || null, resume_path: f.resume_path || null } });
+      ov.remove();
+      go('application', r.id);
+      prepare(r.id);
+    });
+  };
+}
+
+function modal(html) {
+  const ov = document.createElement('div');
+  ov.className = 'overlay';
+  ov.innerHTML = `<div class="modal">${html}</div>`;
+  ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('[data-close]')) ov.remove(); });
+  document.body.append(ov);
+  return ov;
+}
+
+async function prepare(id) {
+  toast('Opening the application form…');
+  try {
+    const r = await api(`/me/applications/${id}/prepare`, { method: 'POST' });
+    toast('Form read: ' + (STATUS[r.status]?.[0] || r.status));
+  } catch (e) { toast(e.message, true); }
+  if (state.page === 'application' && state.appId === id) render();
+}
+
+/* ---------------- application detail ---------------- */
+async function pageApplication() {
+  const id = state.appId;
+  const apps = await api('/me/applications');
+  const a = apps.find(x => x.id === id);
+  if (!a) return go('dashboard');
+  const order = ['queued', 'awaiting_answers', 'awaiting_review', 'approved', 'submitted'];
+  const idx = { draft: 2, assisted: 4, submitting: 3 }[a.status] ?? order.indexOf(a.status);
+  const steps = ['Read form', 'Your answers', 'Review', 'Submit', 'Done'];
+  let body = '';
+
+  if (a.status === 'queued' || a.status === 'auth_required') {
+    body = `<div class="card"><h2>${a.status === 'queued' ? 'Ready to read the form' : 'Sign-in required'}</h2>
+      <p class="muted">${a.status === 'queued' ? 'JobPilot opens the application page, finds every field, and fills in what it already knows.'
+        : `This site needs you to be signed in. Connect your ${esc(a.platform)} account, then try again.`}</p>
+      <div class="row">${a.status === 'auth_required' ? '<button data-go2="accounts">Connect account</button>' : ''}
+      <button class="primary" id="prep">Read application form</button></div></div>`;
+  } else if (a.status === 'awaiting_answers') {
+    const qs = await api(`/me/applications/${id}/questions`);
+    body = `<div class="card"><h2>${qs.length} question${qs.length > 1 ? 's' : ''} need your answer</h2>
+      <p class="muted small">Answers are saved for future applications. Sensitive answers (work authorisation, visa, personal declarations) are saved but always confirmed with you again.</p>
+      <form id="qf">${qs.map(q => `
+        <div class="q"><div class="row spread"><b>${esc(q.question.replace(/\s*\*\s*$/, ''))}${q.required ? ' <span style="color:var(--bad)">*</span>' : ''}</b>
+          ${q.sensitive ? '<span class="pill warn">Sensitive</span>' : ''}</div>
+          ${q.suggestion ? `<div class="small muted">Your earlier answer: <b>${esc(q.suggestion)}</b></div>` : ''}
+          ${q.options?.length
+            ? `<div class="opts">${q.options.filter(o => o && o !== '--').map(o => `<label><input type="radio" name="${esc(q.field_id)}" value="${esc(o)}" ${q.suggestion === o ? 'checked' : ''}> ${esc(o)}</label>`).join('')}</div>`
+            : `<input name="${esc(q.field_id)}" value="${esc(q.suggestion || '')}" style="margin-top:8px">`}
+          <label class="small muted row" style="margin-top:6px;gap:6px"><input type="checkbox" data-save="${esc(q.field_id)}" checked style="width:auto"> Remember for future applications</label>
+        </div>`).join('')}
+        <div class="sticky-actions row" style="justify-content:flex-end"><button class="primary">Save answers & continue</button></div>
+      </form></div>`;
+  } else if (['awaiting_review', 'draft', 'approved'].includes(a.status)) {
+    body = await reviewHtml(id, a.status);
+  } else if (a.status === 'submitted') {
+    body = `<div class="card" style="text-align:center;padding:40px"><div style="font-size:40px">✓</div><h2>Application submitted</h2>
+      <p class="muted">${a.confirmation ? 'Confirmation: <b>' + esc(a.confirmation) + '</b><br>' : ''}${a.submitted_at ? new Date(a.submitted_at).toLocaleString() : ''}</p>
+      <a class="btn" href="${esc(a.url)}" target="_blank" rel="noopener">View job posting</a></div>`;
+  } else if (a.status === 'assisted') {
+    body = await reviewHtml(id, a.status, `<div class="card" style="background:var(--warn-soft);border-color:transparent">
+      <h3>Finish this one on the site</h3><p>${esc(a.failure || a.platform + ' does not allow automated applications.')} Your answers are prepared below. Open the job and paste them in.</p>
+      <a class="btn primary" href="${esc(a.url)}" target="_blank" rel="noopener">Open job page ↗</a></div>`);
+  } else if (['failed', 'needs_attention'].includes(a.status)) {
+    body = `<div class="card" style="border-color:var(--bad)"><h2>${a.status === 'failed' ? 'Submission failed' : 'Needs attention'}</h2>
+      <p>${esc(a.failure || 'Unknown problem')}</p><p class="muted small">This application was not marked as submitted.</p>
+      <div class="row"><a class="btn" href="${esc(a.url)}" target="_blank" rel="noopener">Open job page ↗</a><button class="primary" id="prep">Try again</button></div></div>`;
+  } else {
+    body = `<div class="card"><p>${pill(a.status)}</p></div>`;
+  }
+
+  $('#main').innerHTML = `
+    <a href="#" data-go2="dashboard" class="small">← All applications</a>
+    <div class="page-head" style="margin-top:8px"><div><h1>${esc(a.title)}</h1><p class="muted">${esc(a.company)}${a.location ? ' · ' + esc(a.location) : ''} · ${esc(a.platform)}</p></div>${pill(a.status)}</div>
+    ${a.status === 'cancelled' ? '' : `<div class="steps">${steps.map((s, i) => `<div class="${i < idx ? 'done' : i === idx ? 'now' : ''}">${s}</div>`).join('')}</div>`}
+    ${body}`;
+
+  document.querySelectorAll('[data-go2]').forEach(b => b.onclick = e => { e.preventDefault(); go(b.dataset.go2); });
+  const prep = $('#prep'); if (prep) prep.onclick = () => busy(prep, async () => {
+    if (['failed', 'needs_attention'].includes(a.status)) await api('/me/applications', { method: 'POST', body: { company: a.company, title: a.title, location: a.location, url: a.url } }).catch(() => {});
+    await prepare(id);
+  });
+  const qf = $('#qf'); if (qf) qf.onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(qf), answers = {};
+    for (const [k, v] of fd) answers[k] = { value: v, save: qf.querySelector(`[data-save="${CSS.escape(k)}"]`)?.checked ?? true };
+    await busy(e.submitter, async () => { await api(`/me/applications/${id}/answers`, { method: 'POST', body: answers }); toast('Answers saved'); render(); });
+  };
+  bindReview(id);
+}
+
+async function reviewHtml(id, status, banner = '') {
+  const r = await api(`/me/applications/${id}/review`);
+  state.review = r;
+  const v = r.validation, ap = r.application, p = r.personal;
+  const kv = o => Object.entries(o).map(([k, x]) => `<dt>${esc(k.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()))}</dt><dd>${x == null || x === '' ? '<span class="muted">—</span>' : esc(Array.isArray(x) ? x.join(', ') : typeof x === 'object' ? JSON.stringify(x) : x)}</dd>`).join('');
+  const checks = [
+    [!v.missing_information.length, 'All questions answered', v.missing_information.join(', ')],
+    [!v.unanswered_mandatory.length, 'All required fields filled', v.unanswered_mandatory.join(', ')],
+    [v.resume_status !== 'missing', 'Resume ' + v.resume_status, ''],
+    [!v.invalid_information.length, 'No invalid information', v.invalid_information.join(', ')],
+  ];
+  const assisted = r.mode === 'assisted';
+  return `${banner}<div class="card">
+    <div class="row spread"><h2>Final review</h2><span class="pill ${v.complete ? 'ok' : 'bad'}">${v.complete ? 'Complete' : 'Incomplete'}</span></div>
+    <p class="muted small">Check everything below. ${assisted ? '' : 'JobPilot submits exactly this, and only after you approve.'}</p>
+    <div class="section"><h3>Job</h3><dl class="kv">${kv({ company: r.job.company, title: r.job.title, location: r.job.location, platform: r.job.platform })}<dt>Link</dt><dd><a href="${esc(r.job.url)}" target="_blank" rel="noopener">${esc(r.job.url)}</a></dd></dl></div>
+    <div class="section"><h3>Personal</h3><dl class="kv">${kv(p)}</dl></div>
+    <div class="section"><h3>Professional</h3><dl class="kv">${kv(r.professional)}</dl></div>
+    <div class="section"><div class="row spread"><h3>Application</h3>${['awaiting_review', 'draft', 'approved'].includes(status) ? '<button class="ghost small" id="chres">Change resume</button>' : ''}</div>
+      <dl class="kv">${kv({ resume: ap.resume?.split(/[\\/]/).pop(), salary_expectation: ap.salary_expectation, notice_period: ap.notice_period, relocation: ap.relocation })}</dl></div>
+    ${ap.screening_answers.length ? `<div class="section"><div class="row spread"><h3>Form answers</h3>${['awaiting_review', 'draft', 'approved'].includes(status) ? '<button class="ghost small" id="edans">Edit answers</button>' : ''}</div>
+      <dl class="kv">${ap.screening_answers.map(q => `<dt>${esc(q.question.replace(/\s*\*\s*$/, ''))}${q.required ? ' *' : ''}</dt><dd>${q.answer ? esc(q.answer) : '<span style="color:var(--bad)">Not answered</span>'}${q.sensitive ? ' <span class="pill warn">Sensitive</span>' : ''}</dd>`).join('')}</dl></div>` : ''}
+    <div class="section"><h3>Checks</h3>${checks.map(([ok, t, d]) => `<div class="check"><span style="color:var(${ok ? '--ok' : '--bad'})">${ok ? '✓' : '✕'}</span><span>${esc(t)}${!ok && d ? `<div class="small muted">${esc(d)}</div>` : ''}</span></div>`).join('')}</div>
+    ${['awaiting_review', 'draft', 'approved'].includes(status) ? `
+    <div class="sticky-actions row spread wrap">
+      <button class="danger" data-dec="cancel">Cancel application</button>
+      <div class="row">
+        ${status !== 'draft' ? '<button data-dec="draft">Save as draft</button>' : ''}
+        ${assisted ? '<button class="primary" data-dec="approve">Approve answers</button>'
+          : status === 'approved' ? '<button class="primary" id="submit">Submit application now</button>'
+          : `<button class="primary" data-dec="approve" ${v.complete ? '' : 'disabled title="Fix the checks first"'}>Approve & submit</button>`}
+      </div></div>` : ''}
+  </div>`;
+}
+
+function bindReview(id) {
+  document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => {
+    const d = b.dataset.dec;
+    if (d === 'cancel') {
+      const ov = modal(`<h2>Cancel this application?</h2><p class="muted">It will not be submitted. Your saved answers are kept.</p>
+        <div class="row" style="justify-content:flex-end"><button data-close>Keep it</button><button class="primary" id="yes" style="background:var(--bad);border-color:var(--bad)">Cancel application</button></div>`);
+      $('#yes', ov).onclick = () => busy($('#yes', ov), async () => { await decide(id, 'cancel'); ov.remove(); render(); });
+      return;
+    }
+    if (d === 'approve' && state.review.mode !== 'assisted') {
+      const r = state.review;
+      const ov = modal(`<h2>Submit this application?</h2>
+        <p>JobPilot will submit your application for <b>${esc(r.job.title)}</b> at <b>${esc(r.job.company)}</b> with the answers you just reviewed.</p>
+        <p class="muted small">You can't undo this after it's sent.</p>
+        <div class="row" style="justify-content:flex-end"><button data-close>Go back</button><button class="primary" id="yes">Yes, submit</button></div>`);
+      $('#yes', ov).onclick = () => busy($('#yes', ov), async () => {
+        await decide(id, 'approve');
+        ov.remove();
+        toast('Approved. Submitting…');
+        const s = await api(`/me/applications/${id}/submit`, { method: 'POST' });
+        toast(s.status === 'submitted' ? 'Application submitted ✓' : 'Submission result: ' + (STATUS[s.status]?.[0] || s.status), s.status !== 'submitted');
+        render();
+      });
+      return;
+    }
+    busy(b, async () => { await decide(id, d); render(); });
+  });
+  const sb = $('#submit'); if (sb) sb.onclick = () => busy(sb, async () => {
+    const s = await api(`/me/applications/${id}/submit`, { method: 'POST' });
+    toast(s.status === 'submitted' ? 'Application submitted ✓' : 'Submission result: ' + (STATUS[s.status]?.[0] || s.status), s.status !== 'submitted');
+    render();
+  });
+  const cr = $('#chres'); if (cr) cr.onclick = async () => {
+    const resumes = await api('/me/resumes');
+    const ov = modal(`<h2>Change resume</h2>${resumes.length ? `<select id="rs">${resumes.map(r => `<option value="${esc(r.path)}">${esc(r.name)}</option>`).join('')}</select>` : '<p class="muted">Upload a resume under Profile & resume first.</p>'}
+      <div class="row" style="justify-content:flex-end;margin-top:16px"><button data-close>Cancel</button>${resumes.length ? '<button class="primary" id="ok">Use this resume</button>' : ''}</div>`);
+    const ok = $('#ok', ov); if (ok) ok.onclick = () => busy(ok, async () => { await api(`/me/applications/${id}`, { method: 'PATCH', body: { resume_path: $('#rs', ov).value } }); ov.remove(); render(); });
+  };
+  const ea = $('#edans'); if (ea) ea.onclick = () => {
+    const qs = state.review.application.screening_answers;
+    const ov = modal(`<h2>Edit answers</h2><form id="ef" style="max-height:60vh;overflow:auto">${qs.map(q => `<label class="f"><span>${esc(q.question.replace(/\s*\*\s*$/, ''))}</span><input name="${esc(q.field_id)}" value="${esc(q.answer || '')}"></label>`).join('')}
+      <div class="row" style="justify-content:flex-end"><button type="button" data-close>Cancel</button><button class="primary">Save</button></div></form>`);
+    $('#ef', ov).onsubmit = async e => {
+      e.preventDefault();
+      const values = Object.fromEntries([...new FormData(e.target)].filter(([, v]) => v.trim()));
+      await busy(e.submitter, async () => { await api(`/me/applications/${id}`, { method: 'PATCH', body: { values } }); ov.remove(); toast('Answers updated. Please review again.'); render(); });
+    };
+  };
+}
+
+const decide = (id, decision) => api(`/me/applications/${id}/decision`, { method: 'POST', body: { decision, snapshot_hash: state.review.snapshot_hash } });
+
+/* ---------------- profile ---------------- */
+async function pageProfile() {
+  const [{ profile: p }, resumes] = await Promise.all([api('/me/profile'), api('/me/resumes')]);
+  const fields = [['full_name', 'Full legal name'], ['email', 'Email', 'email'], ['phone', 'Phone', 'tel'], ['location', 'Current location'],
+    ['linkedin_url', 'LinkedIn URL', 'url'], ['github_url', 'GitHub URL', 'url'], ['portfolio_url', 'Portfolio URL', 'url'], ['years_experience', 'Years of experience', 'number'],
+    ['education_summary', 'Highest education']];
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Profile & resume</h1><p class="muted">Used to fill applications automatically. JobPilot never makes up details you haven't given.</p></div></div>
+    <div class="card"><h2>Resume</h2>
+      <label class="drop" style="display:block;margin-top:12px"><input type="file" id="rf" accept=".pdf,.doc,.docx" hidden>
+        <b>Upload a resume</b><div class="muted small">PDF or Word</div></label>
+      ${resumes.length ? `<div style="margin-top:12px">${resumes.map(r => `<div class="row" style="padding:6px 0">📄 ${esc(r.name)}</div>`).join('')}</div>` : ''}
+    </div>
+    <form class="card" id="pf"><h2 style="margin-bottom:14px">Your details</h2>
+      <div class="grid2">${fields.map(([k, l, t]) => `<label class="f"><span>${l}</span><input name="${k}" type="${t || 'text'}" value="${esc(p[k] ?? '')}"></label>`).join('')}</div>
+      <label class="f"><span>Skills (comma separated)</span><input name="skills" value="${esc(Array.isArray(p.skills) ? p.skills.join(', ') : p.skills ?? '')}"></label>
+      <label class="f"><span>Work experience</span><textarea name="experience" rows="3">${esc(p.experience ?? '')}</textarea></label>
+      <label class="f"><span>Projects</span><textarea name="projects" rows="2">${esc(p.projects ?? '')}</textarea></label>
+      <label class="f"><span>Certifications</span><input name="certifications" value="${esc(p.certifications ?? '')}"></label>
+      <div class="row" style="justify-content:flex-end"><button class="primary">Save profile</button></div>
+    </form>`;
+  $('#rf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append('file', f);
+    try { await api('/me/resume', { method: 'POST', body: fd }); toast('Resume uploaded'); render(); } catch (err) { toast(err.message, true); }
+  };
+  $('#pf').onsubmit = async e => {
+    e.preventDefault();
+    const d = Object.fromEntries([...new FormData(e.target)].filter(([, v]) => v.trim()));
+    if (d.skills) d.skills = d.skills.split(',').map(s => s.trim()).filter(Boolean);
+    if (d.full_name) { const parts = d.full_name.trim().split(/\s+/); d.first_name = parts[0]; if (parts.length > 1) d.last_name = parts.slice(1).join(' '); }
+    d.education = d.education_summary;
+    await busy(e.submitter, async () => { await api('/me/profile', { method: 'PUT', body: d }); toast('Profile saved'); });
+  };
+}
+
+/* ---------------- saved answers ---------------- */
+async function pageAnswers() {
+  const rows = await api('/me/answers');
+  const reuse = { auto: ['Fill automatically', 'ok'], suggest: ['Suggest', 'info'], ask: ['Always ask', 'warn'] };
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Saved answers</h1><p class="muted">Answers you've given in applications. JobPilot reuses them when a similar question comes up.</p></div></div>
+    <div class="card" style="padding:0">${rows.length ? `<table><thead><tr><th>Question</th><th>Answer</th><th>Reuse</th><th></th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${esc(r.question)}<div class="small muted">${esc(r.category.replace(/_/g, ' '))}</div></td><td><b>${esc(r.answer)}</b></td>
+        <td><span class="pill ${reuse[r.reuse]?.[1] || ''}">${reuse[r.reuse]?.[0] || esc(r.reuse)}</span></td>
+        <td style="text-align:right;white-space:nowrap"><button class="ghost" data-edit="${r.id}">Edit</button><button class="ghost danger" data-del="${r.id}">Delete</button></td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty"><h2>No saved answers yet</h2><p>When you answer an application question, it shows up here.</p></div>'}</div>`;
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => busy(b, async () => { await api('/me/answers/' + b.dataset.del, { method: 'DELETE' }); toast('Deleted'); render(); }));
+  document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+    const r = rows.find(x => x.id === +b.dataset.edit);
+    const ov = modal(`<h2>Edit answer</h2><p class="muted small">${esc(r.question)}</p><form id="af">
+      <label class="f"><span>Answer</span><input name="answer" value="${esc(r.answer)}" required></label>
+      <label class="f"><span>When a similar question appears</span><select name="reuse_permission">
+        ${Object.entries(reuse).map(([k, [t]]) => `<option value="${k}" ${r.reuse === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <div class="row" style="justify-content:flex-end"><button type="button" data-close>Cancel</button><button class="primary">Save</button></div></form>`);
+    $('#af', ov).onsubmit = async e => {
+      e.preventDefault();
+      await busy(e.submitter, async () => { await api('/me/answers/' + r.id, { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); ov.remove(); toast('Saved'); render(); });
+    };
+  });
+}
+
+/* ---------------- accounts ---------------- */
+const PLATFORMS = [['linkedin', 'LinkedIn', 'https://www.linkedin.com/login'], ['naukri', 'Naukri', 'https://www.naukri.com/nlogin/login'],
+  ['indeed', 'Indeed', 'https://secure.indeed.com/auth'], ['foundit', 'Foundit', 'https://www.foundit.in/rio/login'],
+  ['glassdoor', 'Glassdoor', 'https://www.glassdoor.co.in/profile/login_input.htm'], ['wellfound', 'Wellfound', 'https://wellfound.com/login'],
+  ['internshala', 'Internshala', 'https://internshala.com/login'], ['workday', 'Workday (company site)', '']];
+
+async function pageAccounts() {
+  const st = Object.fromEntries((await api('/me/platforms')).map(s => [s.platform, s]));
+  const sess = { active: ['Connected', 'ok'], expired: ['Session expired', 'warn'], none: ['Not saved', ''] };
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Connected accounts</h1><p class="muted">Your password is used once to sign in and is never stored. If you allow it, only an encrypted sign-in session is kept.</p></div></div>
+    <div class="card" style="padding:0"><table><tbody>${PLATFORMS.map(([k, name]) => {
+      const s = st[k];
+      return `<tr><td><b>${name}</b>${s?.username ? `<div class="small muted">${esc(s.username)}</div>` : ''}</td>
+        <td>${s ? `<span class="pill ${sess[s.session]?.[1]}">${sess[s.session]?.[0]}</span>${s.expires_at && s.session === 'active' ? `<div class="small muted">until ${new Date(s.expires_at).toLocaleDateString()}</div>` : ''}` : '<span class="muted small">Not connected</span>'}</td>
+        <td style="text-align:right;white-space:nowrap">
+          <button data-conn="${k}">${s ? 'Re-authenticate' : 'Connect'}</button>
+          ${s ? `<button class="ghost" data-dsess="${k}">Delete session</button><button class="ghost danger" data-disc="${k}">Disconnect</button>` : ''}
+        </td></tr>`; }).join('')}</tbody></table></div>`;
+  document.querySelectorAll('[data-conn]').forEach(b => b.onclick = () => connectModal(b.dataset.conn));
+  document.querySelectorAll('[data-dsess]').forEach(b => b.onclick = () => busy(b, async () => { await api(`/me/platforms/${b.dataset.dsess}/session`, { method: 'DELETE' }); toast('Saved session deleted'); render(); }));
+  document.querySelectorAll('[data-disc]').forEach(b => b.onclick = () => busy(b, async () => { await api(`/me/platforms/${b.dataset.disc}`, { method: 'DELETE' }); toast('Disconnected'); render(); }));
+}
+
+function connectModal(key) {
+  const [, name, url] = PLATFORMS.find(p => p[0] === key);
+  const ov = modal(`<h2>Connect ${name}</h2>
+    <p class="muted small">JobPilot signs in for you. If ${name} sends a verification code, you'll be asked to enter it here. CAPTCHAs are never bypassed. If one appears, you finish that step yourself.</p>
+    <form id="cf">
+      ${url ? `<input type="hidden" name="login_url" value="${esc(url)}">` : `<label class="f"><span>Sign-in page URL</span><input name="login_url" type="url" required placeholder="https://company.wd1.myworkdayjobs.com/…"></label>`}
+      <label class="f"><span>Email or username</span><input name="username" required autocomplete="username"></label>
+      <label class="f"><span>Password</span><input name="password" type="password" required autocomplete="current-password"></label>
+      <label class="row small" style="gap:8px;margin-bottom:16px"><input type="checkbox" name="store_session" style="width:auto"> Keep me signed in (encrypted session saved on this computer)</label>
+      <div class="row" style="justify-content:flex-end"><button type="button" data-close>Cancel</button><button class="primary">Sign in</button></div>
+    </form>`);
+  $('#cf', ov).onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target;
+    const body = { login_url: f.login_url.value, username: f.username.value, password: f.password.value, store_session: f.store_session.checked };
+    f.password.value = '';
+    await busy(e.submitter, async () => { await api(`/me/platforms/${key}/connect`, { method: 'POST', body }); ov.remove(); toast(`Signing in to ${name}…`); });
+  };
+}
+
+/* ---------------- notifications & OTP ---------------- */
+async function poll() {
+  if (state.token) try {
+    const n = await api('/me/notifications');
+    for (const it of n.items) {
+      if (['input_required', 'questions'].includes(it.kind)) continue;
+      toast(it.message, ['failed', 'login_failed', 'human_action', 'session_expired'].includes(it.kind));
+      const editing = document.querySelector('#qf, .overlay form');
+      if (!editing && ['submitted', 'failed', 'human_action', 'assisted'].includes(it.kind)
+          && it.application_id && state.page === 'application' && state.appId === it.application_id) render();
+      if (it.kind === 'connected' && state.page === 'accounts') render();
+    }
+    if (n.waiting_for.length && !state.otpOpen) otpModal(n.waiting_for[0]);
+  } catch {}
+  setTimeout(poll, 3000);
+}
+
+function otpModal(key) {
+  state.otpOpen = true;
+  const site = key.split(':')[1] || 'the site';
+  const ov = modal(`<h2>Verification code needed</h2><p class="muted">${esc(site)} sent you a verification code. Enter it to continue signing in.</p>
+    <form id="of"><label class="f"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus></label>
+    <div class="row" style="justify-content:flex-end"><button class="primary">Continue</button></div></form>`);
+  const obs = new MutationObserver(() => { if (!document.body.contains(ov)) { state.otpOpen = false; obs.disconnect(); } });
+  obs.observe(document.body, { childList: true });
+  $('#of', ov).onsubmit = async e => {
+    e.preventDefault();
+    await busy(e.submitter, async () => { await api('/me/input/' + encodeURIComponent(key), { method: 'POST', body: { value: e.target.code.value } }); ov.remove(); toast('Code sent. Continuing…'); });
+  };
+}
+
+render();
+poll();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+</script>
+</body>
+</html>

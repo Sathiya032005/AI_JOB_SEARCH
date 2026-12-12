@@ -1,0 +1,18 @@
+# Usage: copy .env.example to .env, fill the keys, then: docker compose up -d
+services:
+  jobpilot:
+    build: .
+    env_file: .env
+    volumes: [jobpilot-data:/data]
+    ports: ["127.0.0.1:8000:8000"]   # put an HTTPS reverse proxy (Caddy/nginx) in front
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to jobpilot:8000
+    ports: ["80:80", "443:443"]
+    volumes: [caddy-data:/data]
+    depends_on: [jobpilot]
+    restart: unless-stopped
+volumes:
+  jobpilot-data:
+  caddy-data:

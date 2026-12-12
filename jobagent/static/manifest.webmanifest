@@ -1,0 +1,14 @@
+{
+  "name": "JobPilot – Application Assistant",
+  "short_name": "JobPilot",
+  "description": "AI assistant that prepares job applications. You approve every submission.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f7f9",
+  "theme_color": "#3b5bdb",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
