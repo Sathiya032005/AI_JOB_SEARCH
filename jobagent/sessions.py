@@ -6,10 +6,11 @@ import asyncio
 import logging
 from datetime import timedelta
 
-from sqlalchemy import select
+from asgiref.sync import sync_to_async
+from django.utils import timezone
 
 from .config import settings
-from .db import SessionLocal, UserConsentRecord, UserPlatformSession, utcnow
+from .models import UserConsentRecord, UserPlatformSession
 from .security import decrypt_json, encrypt_json, redact
 
 log = logging.getLogger("jobagent.sessions")
@@ -76,7 +77,7 @@ class BrowserManager:
         await self._sem.acquire()
         try:
             browser = await self._ensure_browser()
-            state = load_session_state(user_id, platform)
+            state = await sync_to_async(load_session_state)(user_id, platform)
             ctx = await browser.new_context(storage_state=state)
             ctx.set_default_timeout(settings.navigation_timeout_ms)
             ctx.on("close", lambda *_: self._sem.release())
@@ -92,63 +93,49 @@ class BrowserManager:
             await self._pw.stop()
 
 
-def _consented(db, user_id: int, platform: str) -> bool:
-    rec = db.scalars(select(UserConsentRecord).where(
-        UserConsentRecord.user_id == user_id, UserConsentRecord.consent_type == "store_session",
-        UserConsentRecord.scope == platform).order_by(UserConsentRecord.id.desc())).first()
+def _consented(user_id: int, platform: str) -> bool:
+    rec = UserConsentRecord.objects.filter(user_id=user_id, consent_type="store_session",
+                                           scope=platform).order_by("-id").first()
     return bool(rec and rec.granted)
 
 
+def _session(user_id: int, platform: str):
+    return UserPlatformSession.objects.filter(user_id=user_id, platform=platform)
+
+
 def load_session_state(user_id: int, platform: str) -> dict | None:
-    with SessionLocal() as db:
-        row = db.scalars(select(UserPlatformSession).where(
-            UserPlatformSession.user_id == user_id, UserPlatformSession.platform == platform)).first()
-        if not row or not row.encrypted_state or row.status != "active":
-            return None
-        if row.expires_at and row.expires_at.replace(tzinfo=row.expires_at.tzinfo or utcnow().tzinfo) < utcnow():
-            row.status = "expired"
-            db.commit()
-            broker.notify(user_id, "session_expired", f"Your {platform} session expired. Please re-authenticate.",
-                          platform=platform)
-            return None
-        return decrypt_json(row.encrypted_state)
+    row = _session(user_id, platform).first()
+    if not row or not row.encrypted_state or row.status != "active":
+        return None
+    if row.expires_at and row.expires_at < timezone.now():
+        row.status = "expired"
+        row.save(update_fields=["status"])
+        broker.notify(user_id, "session_expired", f"Your {platform} session expired. Please re-authenticate.",
+                      platform=platform)
+        return None
+    return decrypt_json(bytes(row.encrypted_state))
 
 
 async def save_session_state(user_id: int, platform: str, ctx) -> bool:
     """Persist cookies only if the user consented. Returns whether it was stored."""
-    with SessionLocal() as db:
-        if not _consented(db, user_id, platform):
-            return False
-        state = await ctx.storage_state()
-        row = db.scalars(select(UserPlatformSession).where(
-            UserPlatformSession.user_id == user_id, UserPlatformSession.platform == platform)).first()
-        if row is None:
-            row = UserPlatformSession(user_id=user_id, platform=platform)
-            db.add(row)
-        row.encrypted_state = encrypt_json(state)
-        row.status = "active"
-        row.last_verified_at = utcnow()
-        row.expires_at = utcnow() + timedelta(hours=settings.session_ttl_hours)
-        db.commit()
-        log.info(redact(f"session stored user={user_id} platform={platform}"))
-        return True
+    if not await sync_to_async(_consented)(user_id, platform):
+        return False
+    state = await ctx.storage_state()
+    now = timezone.now()
+    await UserPlatformSession.objects.aupdate_or_create(
+        user_id=user_id, platform=platform,
+        defaults={"encrypted_state": encrypt_json(state), "status": "active", "last_verified_at": now,
+                  "expires_at": now + timedelta(hours=settings.session_ttl_hours)})
+    log.info(redact(f"session stored user={user_id} platform={platform}"))
+    return True
 
 
 def delete_session(user_id: int, platform: str) -> None:
-    with SessionLocal() as db:
-        for row in db.scalars(select(UserPlatformSession).where(
-                UserPlatformSession.user_id == user_id, UserPlatformSession.platform == platform)):
-            db.delete(row)
-        db.commit()
+    _session(user_id, platform).delete()
 
 
 def mark_expired(user_id: int, platform: str) -> None:
-    with SessionLocal() as db:
-        row = db.scalars(select(UserPlatformSession).where(
-            UserPlatformSession.user_id == user_id, UserPlatformSession.platform == platform)).first()
-        if row:
-            row.status = "expired"
-            db.commit()
+    _session(user_id, platform).update(status="expired")
     broker.notify(user_id, "session_expired", f"Your {platform} session is no longer valid. Please re-authenticate.",
                   platform=platform)
 

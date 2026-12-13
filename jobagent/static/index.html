@@ -132,7 +132,7 @@
 <script>
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const state = { token: localStorage.getItem('token'), email: localStorage.getItem('email'), page: 'dashboard', appId: null, unread: 0, otpOpen: false };
+const state = { token: localStorage.getItem('token'), email: localStorage.getItem('email'), page: 'jobs', appId: null, unread: 0, otpOpen: false };
 
 async function api(path, opts = {}) {
   const headers = opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' };
@@ -173,7 +173,7 @@ const STATUS = {
 const pill = s => { const [t, c] = STATUS[s] || [s, '']; return `<span class="pill ${c}">${esc(t)}</span>`; };
 
 /* ---------------- login ---------------- */
-function signOut() { localStorage.removeItem('token'); localStorage.removeItem('email'); state.token = null; render(); }
+function signOut() { localStorage.removeItem('token'); localStorage.removeItem('email'); state.token = null; state.parsed = null; state.sources = null; render(); }
 
 function renderLogin(mode = 'login') {
   const reg = mode === 'register';
@@ -196,7 +196,7 @@ function renderLogin(mode = 'login') {
       const r = await api(reg ? '/auth/register' : '/auth/login', { method: 'POST', body: { email: e.target.email.value, password: e.target.password.value } });
       state.token = r.token; state.email = r.email;
       localStorage.setItem('token', r.token); localStorage.setItem('email', r.email);
-      go(r.new ? 'profile' : 'dashboard');
+      go(r.new ? 'profile' : 'jobs');
     });
   };
 }
@@ -206,7 +206,7 @@ function go(page, appId = null) { state.page = page; state.appId = appId; render
 
 function render() {
   if (!state.token) return renderLogin();
-  const nav = [['dashboard', 'Applications'], ['profile', 'Profile & resume'], ['answers', 'Saved answers'], ['accounts', 'Connected accounts']];
+  const nav = [['jobs', 'Find jobs'], ['dashboard', 'Applications'], ['profile', 'Profile & resume'], ['answers', 'Saved answers'], ['accounts', 'Job sites']];
   $('#app').innerHTML = `
   <div class="shell">
     <nav class="side">
@@ -218,8 +218,75 @@ function render() {
   </div>`;
   document.querySelectorAll('[data-go]').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.go); });
   $('#logout').onclick = e => { e.preventDefault(); signOut(); };
-  ({ dashboard: pageDashboard, application: pageApplication, profile: pageProfile, answers: pageAnswers, accounts: pageAccounts })[state.page]()
+  ({ jobs: pageJobs, dashboard: pageDashboard, application: pageApplication, profile: pageProfile, answers: pageAnswers, accounts: pageAccounts })[state.page]()
     .catch(e => { $('#main').innerHTML = `<div class="card"><b>Something went wrong.</b><p class="muted">${esc(e.message)}</p></div>`; });
+}
+
+/* ---------------- find jobs ---------------- */
+async function pageJobs() {
+  const [jobs, links, prefs] = await Promise.all([api('/me/jobs'), api('/me/search/links'), api('/me/search/preferences')]);
+  const tab = state.jobTab || 'new';
+  const shown = jobs.filter(j => j.status === tab);
+  const failed = (state.sources || []).filter(s => !s.ok).map(s => s.name);
+  $('#main').innerHTML = `
+    <div class="page-head"><div><h1>Find jobs</h1><p class="muted">Jobs that match your resume, best first. Open one and apply.</p></div>
+      <button class="primary" id="find">Search for jobs</button></div>
+    <label class="row small muted" style="margin:-8px 0 12px;gap:6px"><input type="checkbox" id="elsewhere" style="width:auto" ${state.elsewhere ? 'checked' : ''}> Include jobs limited to other cities or countries</label>
+    ${failed.length ? `<p class="small" style="color:var(--warn)">Could not reach: ${esc(failed.join(', '))}. Results from the other sources are shown.</p>` : ''}
+    <div class="row wrap" style="margin-bottom:12px">${[['new', 'Matches'], ['applied', 'Applied'], ['hidden', 'Hidden']].map(([k, t]) =>
+      `<button data-tab="${k}" class="${tab === k ? 'primary' : ''}">${t} (${jobs.filter(j => j.status === k).length})</button>`).join('')}</div>
+    ${shown.map(j => `<div class="card">
+      <div class="row spread" style="align-items:flex-start"><div><h2>${esc(j.title)}</h2>
+        <div class="muted">${esc(j.company)}${j.location ? ' · ' + esc(j.location) : ''}${j.salary ? ' · ' + esc(j.salary) : ''}</div>
+        <div class="small muted">via ${esc(j.source)}${j.posted ? ' · ' + esc(j.posted) : ''}</div></div>
+        <span class="pill ${j.score >= 70 ? 'ok' : j.score >= 50 ? 'info' : ''}">${j.score}% match</span></div>
+      ${j.matched.length ? `<div class="small" style="margin-top:8px"><b>You have:</b> ${esc(j.matched.join(', '))}</div>` : ''}
+      ${j.missing.length ? `<div class="small muted"><b>Also asks for:</b> ${esc(j.missing.join(', '))}</div>` : ''}
+      ${j.note ? `<div class="small" style="color:var(--warn)">${esc(j.note)}</div>` : ''}
+      <div class="row wrap" style="margin-top:12px">
+        <a class="btn primary" href="${esc(j.url)}" target="_blank" rel="noopener">Apply on site ↗</a>
+        ${j.status !== 'applied' ? `<button data-mark="applied" data-id="${j.id}">I applied</button>` : ''}
+        ${j.status === 'new' ? `<button class="ghost" data-mark="hidden" data-id="${j.id}">Not interested</button>`
+          : `<button class="ghost" data-mark="new" data-id="${j.id}">Move back to matches</button>`}
+      </div></div>`).join('') || `<div class="card empty"><h2>Nothing here yet</h2><p>${tab === 'new' ? 'Upload your resume under Profile & resume, then press Search for jobs.' : 'Jobs you move here will show up in this list.'}</p></div>`}
+    <div class="card"><h2>Search the job boards</h2>
+      <p class="muted small">LinkedIn, Naukri and others don't allow apps to collect their listings, so open these ready-made searches and apply there.</p>
+      ${links.map(g => `<div style="margin-bottom:10px"><b>${esc(g.query)}</b><div class="row wrap">${g.links.map(l => `<a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.name)} ↗</a>`).join('')}</div></div>`).join('') || '<p class="muted">Save your profile to get search links.</p>'}
+    </div>
+    <form class="card" id="sp"><h2 style="margin-bottom:12px">Search settings</h2>
+      <div class="grid2">
+        <label class="f"><span>Job titles (comma separated, replaces the ones in your profile)</span><input name="titles" value="${esc((prefs.titles || []).join(', '))}"></label>
+        <label class="f"><span>Preferred location</span><input name="location" value="${esc(prefs.location || '')}" placeholder="e.g. Hyderabad"></label>
+      </div>
+      <label class="f"><span>Company career pages to check, one per line (Greenhouse, Lever or Ashby)</span><textarea name="companies" rows="3" placeholder="https://job-boards.greenhouse.io/company">${esc((prefs.companies || []).join('\n'))}</textarea></label>
+      <label class="f"><span>Your own search links, one per line as: Name | URL with {query} and {location}</span><textarea name="links" rows="3" placeholder="My site | https://example.com/jobs?q={query}&l={location}">${esc((prefs.links || []).map(l => (l.name ? l.name + ' | ' : '') + l.url).join('\n'))}</textarea></label>
+      <div class="row" style="justify-content:flex-end"><button class="primary">Save settings</button></div>
+    </form>`;
+
+  const lines = v => v.split('\n').map(s => s.trim()).filter(Boolean);
+  $('#elsewhere').onchange = e => { state.elsewhere = e.target.checked; };
+  $('#find').onclick = () => busy($('#find'), async () => {
+    const r = await api('/me/jobs/search?include_elsewhere=' + !!state.elsewhere, { method: 'POST' });
+    state.sources = r.sources; state.jobTab = 'new';
+    const none = !r.sources.some(s => s.ok);
+    toast(none ? 'No job source could be reached. Check your internet connection.' : `${r.found} matches from ${r.scanned} jobs checked`, none);
+    if (state.page === 'jobs') render();
+  });
+  document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { state.jobTab = b.dataset.tab; render(); });
+  document.querySelectorAll('[data-mark]').forEach(b => b.onclick = () => busy(b, async () => {
+    await api(`/me/jobs/${b.dataset.id}/status`, { method: 'POST', body: { status: b.dataset.mark } }); render();
+  }));
+  $('#sp').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target;
+    const body = {
+      titles: f.titles.value.split(',').map(s => s.trim()).filter(Boolean),
+      location: f.location.value.trim(),
+      companies: lines(f.companies.value),
+      links: lines(f.links.value).map(l => { const i = l.indexOf('|'); return i < 0 ? { url: l } : { name: l.slice(0, i).trim(), url: l.slice(i + 1).trim() }; }),
+    };
+    await busy(e.submitter, async () => { await api('/me/search/preferences', { method: 'PUT', body }); toast('Settings saved'); render(); });
+  };
 }
 
 /* ---------------- dashboard ---------------- */
@@ -396,8 +463,8 @@ async function reviewHtml(id, status, banner = '') {
       <button class="danger" data-dec="cancel">Cancel application</button>
       <div class="row">
         ${status !== 'draft' ? '<button data-dec="draft">Save as draft</button>' : ''}
-        ${assisted ? '<button class="primary" data-dec="approve">Approve answers</button>'
-          : status === 'approved' ? '<button class="primary" id="submit">Submit application now</button>'
+        ${status === 'approved' ? `<button class="primary" id="submit">${assisted ? 'Finish on the job site' : 'Submit application now'}</button>`
+          : assisted ? '<button class="primary" data-dec="approve">Approve answers</button>'
           : `<button class="primary" data-dec="approve" ${v.complete ? '' : 'disabled title="Fix the checks first"'}>Approve & submit</button>`}
       </div></div>` : ''}
   </div>`;
@@ -461,6 +528,8 @@ async function pageProfile() {
   const fields = [['full_name', 'Full legal name'], ['email', 'Email', 'email'], ['phone', 'Phone', 'tel'], ['location', 'Current location'],
     ['linkedin_url', 'LinkedIn URL', 'url'], ['github_url', 'GitHub URL', 'url'], ['portfolio_url', 'Portfolio URL', 'url'], ['years_experience', 'Years of experience', 'number'],
     ['education_summary', 'Highest education']];
+  const found = state.parsed || {};
+  const val = k => { const v = p[k] ?? found[k] ?? ''; return Array.isArray(v) ? v.join(', ') : v; };
   $('#main').innerHTML = `
     <div class="page-head"><div><h1>Profile & resume</h1><p class="muted">Used to fill applications automatically. JobPilot never makes up details you haven't given.</p></div></div>
     <div class="card"><h2>Resume</h2>
@@ -468,26 +537,33 @@ async function pageProfile() {
         <b>Upload a resume</b><div class="muted small">PDF or Word</div></label>
       ${resumes.length ? `<div style="margin-top:12px">${resumes.map(r => `<div class="row" style="padding:6px 0">📄 ${esc(r.name)}</div>`).join('')}</div>` : ''}
     </div>
+    ${state.parsed ? `<div class="card" style="background:var(--accent-soft);border-color:transparent"><b>Read from your resume.</b> Check the details below, then press Save profile. Fields you had already filled were kept.</div>` : ''}
     <form class="card" id="pf"><h2 style="margin-bottom:14px">Your details</h2>
-      <div class="grid2">${fields.map(([k, l, t]) => `<label class="f"><span>${l}</span><input name="${k}" type="${t || 'text'}" value="${esc(p[k] ?? '')}"></label>`).join('')}</div>
-      <label class="f"><span>Skills (comma separated)</span><input name="skills" value="${esc(Array.isArray(p.skills) ? p.skills.join(', ') : p.skills ?? '')}"></label>
-      <label class="f"><span>Work experience</span><textarea name="experience" rows="3">${esc(p.experience ?? '')}</textarea></label>
-      <label class="f"><span>Projects</span><textarea name="projects" rows="2">${esc(p.projects ?? '')}</textarea></label>
-      <label class="f"><span>Certifications</span><input name="certifications" value="${esc(p.certifications ?? '')}"></label>
+      <div class="grid2">${fields.map(([k, l, t]) => `<label class="f"><span>${l}</span><input name="${k}" type="${t || 'text'}" value="${esc(val(k))}" ${t === 'number' ? 'step="any"' : ''}></label>`).join('')}</div>
+      <label class="f"><span>Job titles to search for (comma separated)</span><input name="job_titles" value="${esc(val('job_titles'))}" placeholder="e.g. Python Developer, Data Analyst"></label>
+      <label class="f"><span>Skills (comma separated)</span><input name="skills" value="${esc(val('skills'))}"></label>
+      <label class="f"><span>Work experience</span><textarea name="experience" rows="3">${esc(val('experience'))}</textarea></label>
+      <label class="f"><span>Projects</span><textarea name="projects" rows="2">${esc(val('projects'))}</textarea></label>
+      <label class="f"><span>Certifications</span><input name="certifications" value="${esc(val('certifications'))}"></label>
       <div class="row" style="justify-content:flex-end"><button class="primary">Save profile</button></div>
     </form>`;
   $('#rf').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     const fd = new FormData(); fd.append('file', f);
-    try { await api('/me/resume', { method: 'POST', body: fd }); toast('Resume uploaded'); render(); } catch (err) { toast(err.message, true); }
+    try {
+      const r = await api('/me/resume', { method: 'POST', body: fd });
+      state.parsed = r.warning ? null : r.parsed;
+      toast(r.warning || 'Resume read. Check your details and save.', !!r.warning);
+      render();
+    } catch (err) { toast(err.message, true); }
   };
   $('#pf').onsubmit = async e => {
     e.preventDefault();
     const d = Object.fromEntries([...new FormData(e.target)].filter(([, v]) => v.trim()));
-    if (d.skills) d.skills = d.skills.split(',').map(s => s.trim()).filter(Boolean);
+    for (const k of ['skills', 'job_titles']) if (d[k]) d[k] = d[k].split(',').map(s => s.trim()).filter(Boolean);
     if (d.full_name) { const parts = d.full_name.trim().split(/\s+/); d.first_name = parts[0]; if (parts.length > 1) d.last_name = parts.slice(1).join(' '); }
     d.education = d.education_summary;
-    await busy(e.submitter, async () => { await api('/me/profile', { method: 'PUT', body: d }); toast('Profile saved'); });
+    await busy(e.submitter, async () => { await api('/me/profile', { method: 'PUT', body: d }); state.parsed = null; toast('Profile saved'); go('jobs'); });
   };
 }
 
@@ -518,35 +594,36 @@ async function pageAnswers() {
 }
 
 /* ---------------- accounts ---------------- */
-const PLATFORMS = [['linkedin', 'LinkedIn', 'https://www.linkedin.com/login'], ['naukri', 'Naukri', 'https://www.naukri.com/nlogin/login'],
+const BOARDS = [['linkedin', 'LinkedIn', 'https://www.linkedin.com/login'], ['naukri', 'Naukri', 'https://www.naukri.com/nlogin/login'],
   ['indeed', 'Indeed', 'https://secure.indeed.com/auth'], ['foundit', 'Foundit', 'https://www.foundit.in/rio/login'],
   ['glassdoor', 'Glassdoor', 'https://www.glassdoor.co.in/profile/login_input.htm'], ['wellfound', 'Wellfound', 'https://wellfound.com/login'],
-  ['internshala', 'Internshala', 'https://internshala.com/login'], ['workday', 'Workday (company site)', '']];
+  ['internshala', 'Internshala', 'https://internshala.com/login']];
 
 async function pageAccounts() {
   const st = Object.fromEntries((await api('/me/platforms')).map(s => [s.platform, s]));
   const sess = { active: ['Connected', 'ok'], expired: ['Session expired', 'warn'], none: ['Not saved', ''] };
+  const wd = st.workday;
   $('#main').innerHTML = `
-    <div class="page-head"><div><h1>Connected accounts</h1><p class="muted">Your password is used once to sign in and is never stored. If you allow it, only an encrypted sign-in session is kept.</p></div></div>
-    <div class="card" style="padding:0"><table><tbody>${PLATFORMS.map(([k, name]) => {
-      const s = st[k];
-      return `<tr><td><b>${name}</b>${s?.username ? `<div class="small muted">${esc(s.username)}</div>` : ''}</td>
-        <td>${s ? `<span class="pill ${sess[s.session]?.[1]}">${sess[s.session]?.[0]}</span>${s.expires_at && s.session === 'active' ? `<div class="small muted">until ${new Date(s.expires_at).toLocaleDateString()}</div>` : ''}` : '<span class="muted small">Not connected</span>'}</td>
-        <td style="text-align:right;white-space:nowrap">
-          <button data-conn="${k}">${s ? 'Re-authenticate' : 'Connect'}</button>
-          ${s ? `<button class="ghost" data-dsess="${k}">Delete session</button><button class="ghost danger" data-disc="${k}">Disconnect</button>` : ''}
-        </td></tr>`; }).join('')}</tbody></table></div>`;
-  document.querySelectorAll('[data-conn]').forEach(b => b.onclick = () => connectModal(b.dataset.conn));
+    <div class="page-head"><div><h1>Job sites</h1><p class="muted">These sites don't allow apps to sign in for you, so JobPilot never asks for their passwords. Sign in once in your own browser, then use the links on Find jobs to apply.</p></div></div>
+    <div class="card" style="padding:0"><table><tbody>${BOARDS.map(([k, name, url]) => `<tr><td><b>${name}</b></td>
+        <td style="text-align:right;white-space:nowrap">${st[k] ? `<button class="ghost danger" data-disc="${k}">Remove saved username</button>` : ''}
+          <a class="btn" href="${esc(url)}" target="_blank" rel="noopener">Sign in on ${name} ↗</a></td></tr>`).join('')}</tbody></table></div>
+    <div class="card"><div class="row spread wrap"><div><h2>Workday company sites</h2>
+        <p class="muted small" style="margin:4px 0 0">Some companies need their own Workday account. JobPilot can sign in to it to fill forms.</p>
+        ${wd ? `<div class="small muted">${esc(wd.username)} · <span class="pill ${sess[wd.session]?.[1]}">${sess[wd.session]?.[0]}</span></div>` : ''}</div>
+      <div class="row wrap"><button data-conn="workday">${wd ? 'Sign in again' : 'Connect'}</button>
+        ${wd ? '<button class="ghost" data-dsess="workday">Delete session</button><button class="ghost danger" data-disc="workday">Disconnect</button>' : ''}</div></div></div>`;
+  document.querySelectorAll('[data-conn]').forEach(b => b.onclick = () => connectModal());
   document.querySelectorAll('[data-dsess]').forEach(b => b.onclick = () => busy(b, async () => { await api(`/me/platforms/${b.dataset.dsess}/session`, { method: 'DELETE' }); toast('Saved session deleted'); render(); }));
-  document.querySelectorAll('[data-disc]').forEach(b => b.onclick = () => busy(b, async () => { await api(`/me/platforms/${b.dataset.disc}`, { method: 'DELETE' }); toast('Disconnected'); render(); }));
+  document.querySelectorAll('[data-disc]').forEach(b => b.onclick = () => busy(b, async () => { await api(`/me/platforms/${b.dataset.disc}`, { method: 'DELETE' }); toast('Removed'); render(); }));
 }
 
-function connectModal(key) {
-  const [, name, url] = PLATFORMS.find(p => p[0] === key);
+function connectModal() {
+  const key = 'workday', name = 'Workday';
   const ov = modal(`<h2>Connect ${name}</h2>
     <p class="muted small">JobPilot signs in for you. If ${name} sends a verification code, you'll be asked to enter it here. CAPTCHAs are never bypassed. If one appears, you finish that step yourself.</p>
     <form id="cf">
-      ${url ? `<input type="hidden" name="login_url" value="${esc(url)}">` : `<label class="f"><span>Sign-in page URL</span><input name="login_url" type="url" required placeholder="https://company.wd1.myworkdayjobs.com/…"></label>`}
+      <label class="f"><span>Sign-in page URL</span><input name="login_url" type="url" required placeholder="https://company.wd1.myworkdayjobs.com/…"></label>
       <label class="f"><span>Email or username</span><input name="username" required autocomplete="username"></label>
       <label class="f"><span>Password</span><input name="password" type="password" required autocomplete="current-password"></label>
       <label class="row small" style="gap:8px;margin-bottom:16px"><input type="checkbox" name="store_session" style="width:auto"> Keep me signed in (encrypted session saved on this computer)</label>

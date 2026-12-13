@@ -1,6 +1,6 @@
-"""JobPilot desktop app: runs the server in the background and shows it in a native window.
+r"""JobPilot desktop app: runs the server in the background and shows it in a native window.
 
-Data, keys and saved sessions live in %LOCALAPPDATA%\JobPilot (per Windows user)."""
+Accounts and jobs are stored in PostgreSQL. Resume files and keys live in %LOCALAPPDATA%\JobPilot."""
 from __future__ import annotations
 
 import json
@@ -37,11 +37,19 @@ def configure_env() -> Path:
     keys = load_or_create_keys(d)
     os.environ.setdefault("JOBAGENT_ENCRYPTION_KEY", keys["encryption_key"])
     os.environ.setdefault("JOBAGENT_SECRET_KEY", keys["secret_key"])
-    os.environ.setdefault("JOBAGENT_DB_URL", "sqlite:///" + (d / "jobpilot.db").as_posix())
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "jobagent.settings")
     os.environ.setdefault("JOBAGENT_DATA_DIR", str(d / "data"))
     # Keep the browser engine in our app-data folder so it survives app updates/rebuilds.
     os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(d / "browsers"))
     return d
+
+
+def prepare_database() -> None:
+    """Create or update the PostgreSQL tables."""
+    import django
+    from django.core.management import call_command
+    django.setup()
+    call_command("migrate", interactive=False, verbosity=0)
 
 
 def ensure_browser(log) -> None:
@@ -88,8 +96,6 @@ def main():
     import uvicorn
     import webview
 
-    from jobagent.api import app
-
     port = free_port()
     window = webview.create_window("JobPilot", html=LOADING, width=1280, height=860, min_size=(900, 600))
 
@@ -106,8 +112,17 @@ def main():
             logging.exception("browser install failed")
             log(f"Browser engine setup failed ({e}). Starting anyway…")
             time.sleep(2)
+        log("Connecting to the database…")
+        try:
+            prepare_database()
+            from jobagent.asgi import application
+        except Exception:
+            logging.exception("database setup failed")
+            log("Can't reach PostgreSQL. Start Docker Desktop, run run.ps1 once, then open JobPilot again.")
+            return
         log("Starting…")
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None))
+        server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=port, lifespan="off",
+                                               log_level="warning", log_config=None))
         threading.Thread(target=server.run, daemon=True).start()
         if wait_for(port):
             window.load_url(f"http://127.0.0.1:{port}/")
