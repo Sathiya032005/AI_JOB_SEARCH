@@ -182,3 +182,19 @@ def test_search_flow(monkeypatch):
                                                       "password": "secret"}, headers=other, **as_json)
     assert board.status_code == 400 and "own browser" in board.json()["detail"]
     assert c.get("/me/platforms", headers=other).json() == []
+    # only Workday has a sign-in we can use, and every company site is its own entry
+    other_site = c.post("/me/platforms/x/connect", {"login_url": "https://job-boards.greenhouse.io/acme",
+                                                    "username": "a", "password": "secret"}, headers=other, **as_json)
+    assert other_site.status_code == 400 and "Workday" in other_site.json()["detail"]
+    from jobagent.adapters import adapter_for
+    keys = {adapter_for(u).session_key(u) for u in ("https://acme.wd1.myworkdayjobs.com/en-US/x/job/1",
+                                                    "https://acme.wd1.myworkdayjobs.com/other",
+                                                    "https://globex.wd5.myworkdayjobs.com/x")}
+    assert keys == {"workday:acme.wd1.myworkdayjobs.com", "workday:globex.wd5.myworkdayjobs.com"}
+    assert adapter_for("https://jobs.lever.co/acme/1").session_key("https://jobs.lever.co/acme/1") == "lever"
+
+
+def test_font_and_shell_are_served(client):
+    r = client.get("/fonts/sora.woff2")
+    assert r.status_code == 200 and r["Content-Type"] == "font/woff2"
+    assert client.get("/fonts/../settings.py").status_code == 404

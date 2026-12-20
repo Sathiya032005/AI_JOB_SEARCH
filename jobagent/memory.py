@@ -6,10 +6,8 @@ import re
 from dataclasses import dataclass
 
 from rapidfuzz import fuzz
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from .db import UserApplicationAnswer
+from .models import UserApplicationAnswer
 
 # category -> (example phrasings, sensitive, value_type)
 CATEGORIES: dict[str, tuple[list[str], bool, str]] = {
@@ -116,19 +114,17 @@ class Suggestion:
 
 
 class ApplicationMemory:
-    def __init__(self, db: Session, user_id: int):
-        self.db, self.user_id = db, user_id  # every query is scoped to user_id
+    def __init__(self, user_id: int):
+        self.user_id = user_id  # every query is scoped to user_id
 
     def _q(self):
-        return select(UserApplicationAnswer).where(UserApplicationAnswer.user_id == self.user_id)
+        return UserApplicationAnswer.objects.filter(user_id=self.user_id)
 
     def lookup(self, question: str, llm=None) -> Suggestion | None:
         c = classify_question(question, llm)
         if c.category is None:
             return None
-        row = self.db.scalars(self._q().where(UserApplicationAnswer.category == c.category,
-                                              UserApplicationAnswer.confirmed.is_(True))
-                              .order_by(UserApplicationAnswer.updated_at.desc())).first()
+        row = self._q().filter(category=c.category, confirmed=True).order_by("-updated_at", "-id").first()
         if row is None or row.reuse_permission == "ask":
             return None
         auto = (not c.sensitive) and row.reuse_permission == "auto" and c.confidence >= 0.85
@@ -139,21 +135,23 @@ class ApplicationMemory:
         cat = category or classify_question(question).category or "custom:" + normalise(question)[:56]
         if err := validate_answer(cat, answer):
             raise ValueError(err)
-        perm = "ask" if cat in SENSITIVE else "auto"
-        row = self.db.scalars(self._q().where(UserApplicationAnswer.category == cat,
-                                              UserApplicationAnswer.question == question)).first()
-        if row is None:
-            row = UserApplicationAnswer(user_id=self.user_id, question=question, category=cat)
-            self.db.add(row)
-        row.answer, row.source, row.confirmed, row.reuse_permission = answer.strip(), source, confirmed, perm
-        self.db.commit()
+        row, _ = UserApplicationAnswer.objects.update_or_create(
+            user_id=self.user_id, category=cat, question=question,
+            defaults={"answer": answer.strip(), "source": source, "confirmed": confirmed,
+                      "reuse_permission": "ask" if cat in SENSITIVE else "auto"})
         return row
 
     def list(self):
-        return list(self.db.scalars(self._q()))
+        return list(self._q().order_by("id"))
+
+    def _get(self, answer_id: int) -> UserApplicationAnswer:
+        row = self._q().filter(pk=answer_id).first()
+        if row is None:
+            raise ValueError("Saved answer not found")
+        return row
 
     def update(self, answer_id: int, answer: str, reuse_permission: str | None = None):
-        row = self.db.scalars(self._q().where(UserApplicationAnswer.id == answer_id)).one()
+        row = self._get(answer_id)
         if err := validate_answer(row.category, answer):
             raise ValueError(err)
         row.answer, row.source = answer.strip(), "manual_edit"
@@ -161,10 +159,8 @@ class ApplicationMemory:
             if row.category in SENSITIVE and reuse_permission == "auto":
                 raise ValueError("Sensitive answers cannot be set to auto-reuse")
             row.reuse_permission = reuse_permission
-        self.db.commit()
+        row.save()
         return row
 
     def delete(self, answer_id: int) -> None:
-        row = self.db.scalars(self._q().where(UserApplicationAnswer.id == answer_id)).one()
-        self.db.delete(row)
-        self.db.commit()
+        self._get(answer_id).delete()

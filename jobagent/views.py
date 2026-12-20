@@ -185,13 +185,17 @@ class ConnectBody(BaseModel):
     store_session: bool = False  # explicit consent to keep encrypted cookies
 
 
-async def connect(request, uid, platform):
+async def connect(request, uid, platform):  # the sign-in key comes from the URL, not the path
     data = body(request, ConnectBody)
     if not jobsearch.safe_url(data.login_url):
         raise ApiError(400, "Sign-in page must start with http:// or https://")
-    if adapter_for(data.login_url).mode == Mode.ASSISTED:  # never take a password we won't use
+    adapter = adapter_for(data.login_url)
+    if adapter.mode == Mode.ASSISTED:  # never take a password we won't use
         raise ApiError(400, "This site doesn't allow apps to sign in for you. Sign in on the site in your own browser.")
-    task = asyncio.create_task(wf.connect_account(uid, platform[:64], data.login_url, data.username,
+    if not adapter.requires_login:
+        raise ApiError(400, "Only Workday company sign-in pages are supported here")
+    task = asyncio.create_task(wf.connect_account(uid, adapter.session_key(data.login_url), data.login_url,
+                                                  data.username,
                                                   data.password.get_secret_value(), data.store_session))
     _background.add(task)
     task.add_done_callback(_background.discard)

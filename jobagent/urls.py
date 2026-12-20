@@ -34,5 +34,6 @@ urlpatterns = [
     path("manifest.webmanifest", v.static_file("manifest.webmanifest", "application/manifest+json")),
     path("sw.js", v.static_file("sw.js", "text/javascript")),
     path("icon.svg", v.static_file("icon.svg", "image/svg+xml")),
+    path("fonts/sora.woff2", v.static_file("fonts/sora.woff2", "font/woff2")),
     path("healthz", v.health),
 ]

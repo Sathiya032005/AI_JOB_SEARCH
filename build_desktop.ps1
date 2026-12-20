@@ -5,6 +5,7 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
   --icon jobagent\static\icon.ico `
   --add-data "jobagent\static;jobagent\static" `
   --collect-all playwright --collect-all webview `
+  --collect-all django --collect-all psycopg --collect-all psycopg_binary --collect-submodules jobagent `
   --hidden-import uvicorn.logging --hidden-import uvicorn.protocols.http.auto `
   --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.lifespan.on `
   jobpilot_desktop.py

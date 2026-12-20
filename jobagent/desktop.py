@@ -1,6 +1,6 @@
-"""JobPilot desktop app: runs the server in the background and shows it in a native window.
+r"""JobPilot desktop app: runs the server in the background and shows it in a native window.
 
-Data, keys and saved sessions live in %LOCALAPPDATA%\JobPilot (per Windows user)."""
+Accounts and jobs are stored in PostgreSQL. Resume files and keys live in %LOCALAPPDATA%\JobPilot."""
 from __future__ import annotations
 
 import json
@@ -37,11 +37,19 @@ def configure_env() -> Path:
     keys = load_or_create_keys(d)
     os.environ.setdefault("JOBAGENT_ENCRYPTION_KEY", keys["encryption_key"])
     os.environ.setdefault("JOBAGENT_SECRET_KEY", keys["secret_key"])
-    os.environ.setdefault("JOBAGENT_DB_URL", "sqlite:///" + (d / "jobpilot.db").as_posix())
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "jobagent.settings")
     os.environ.setdefault("JOBAGENT_DATA_DIR", str(d / "data"))
     # Keep the browser engine in our app-data folder so it survives app updates/rebuilds.
     os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(d / "browsers"))
     return d
+
+
+def prepare_database() -> None:
+    """Create or update the PostgreSQL tables."""
+    import django
+    from django.core.management import call_command
+    django.setup()
+    call_command("migrate", interactive=False, verbosity=0)
 
 
 def ensure_browser(log) -> None:
@@ -75,9 +83,13 @@ def wait_for(port: int, timeout=30) -> bool:
 
 
 LOADING = """<html><body style="font-family:Segoe UI,system-ui;display:grid;place-items:center;height:100vh;margin:0;
-background:#f6f7f9;color:#1c2330"><div style="text-align:center"><div style="width:56px;height:56px;border-radius:14px;
-background:#3b5bdb;color:#fff;display:grid;place-items:center;font-size:28px;font-weight:700;margin:auto">J</div>
-<h2>JobPilot</h2><p id="m" style="color:#6b7484">Starting…</p></div></body></html>"""
+background:linear-gradient(160deg,#0a1330,#10246a 65%,#09535f);color:#fff"><style>
+@keyframes p{50%{transform:scale(1.08);box-shadow:0 0 38px #2f5bff}}@keyframes s{to{transform:rotate(360deg)}}</style>
+<div style="text-align:center"><div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#2f5bff,#00b8a9);
+display:grid;place-items:center;font-size:30px;font-weight:700;margin:auto;animation:p 1.6s ease-in-out infinite">J</div>
+<h2 style="margin:16px 0 6px">JobPilot</h2><p id="m" style="color:#b9c8f7;margin:0">Starting…</p>
+<div style="width:22px;height:22px;border:3px solid #00b8a9;border-right-color:transparent;border-radius:50%;margin:16px auto;animation:s .8s linear infinite"></div>
+</div></body></html>"""
 
 
 def main():
@@ -87,8 +99,6 @@ def main():
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     import uvicorn
     import webview
-
-    from jobagent.api import app
 
     port = free_port()
     window = webview.create_window("JobPilot", html=LOADING, width=1280, height=860, min_size=(900, 600))
@@ -106,8 +116,17 @@ def main():
             logging.exception("browser install failed")
             log(f"Browser engine setup failed ({e}). Starting anyway…")
             time.sleep(2)
+        log("Connecting to the database…")
+        try:
+            prepare_database()
+            from jobagent.asgi import application
+        except Exception:
+            logging.exception("database setup failed")
+            log("Can't reach PostgreSQL. Start Docker Desktop, run run.ps1 once, then open JobPilot again.")
+            return
         log("Starting…")
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None))
+        server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=port, lifespan="off",
+                                               log_level="warning", log_config=None))
         threading.Thread(target=server.run, daemon=True).start()
         if wait_for(port):
             window.load_url(f"http://127.0.0.1:{port}/")

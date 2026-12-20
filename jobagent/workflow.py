@@ -11,15 +11,16 @@ import json
 import logging
 from pathlib import Path
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from asgiref.sync import sync_to_async
+from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from .adapters import HumanActionRequired, LoginError, Mode, adapter_for
 from .config import settings
-from .db import (Application, ApplicationReviewRecord, AppStatus, Job, SessionLocal, User,
-                 UserConsentRecord, UserPlatformCredential, utcnow)
+from .models import (Application, ApplicationReviewRecord, AppStatus, Job, User, UserConsentRecord,
+                     UserPlatformCredential)
 from .forms import FieldSpec, apply_values, plan_fill, scan_form, validate_form
-from .memory import SENSITIVE, ApplicationMemory, validate_answer
+from .memory import ApplicationMemory, validate_answer
 from .security import redact
 from .sessions import broker, browsers, mark_expired, save_session_state
 
@@ -35,15 +36,10 @@ async def connect_account(user_id: int, platform: str, login_url: str, username:
                           store_session: bool) -> str:
     """Log in with credentials the user typed. The password lives only in this call frame."""
     adapter = adapter_for(login_url)
-    with SessionLocal() as db:
-        db.add(UserConsentRecord(user_id=user_id, consent_type="store_session", scope=platform, granted=store_session))
-        cred = db.scalars(select(UserPlatformCredential).where(
-            UserPlatformCredential.user_id == user_id, UserPlatformCredential.platform == platform)).first()
-        if cred is None:
-            db.add(UserPlatformCredential(user_id=user_id, platform=platform, username=username))
-        else:
-            cred.username = username
-        db.commit()
+    await UserConsentRecord.objects.acreate(user_id=user_id, consent_type="store_session", scope=platform,
+                                            granted=store_session)
+    await UserPlatformCredential.objects.aupdate_or_create(user_id=user_id, platform=platform,
+                                                           defaults={"username": username})
     ctx = await browsers.open_context(user_id, platform)
     try:
         page = await ctx.new_page()
@@ -74,112 +70,104 @@ def canonical_job_key(company: str, title: str, location: str | None, url: str) 
     return hashlib.sha256(base.encode()).hexdigest()
 
 
-def upsert_job(db, *, company, title, location, url, match_score=None, raw=None) -> Job:
-    key = canonical_job_key(company, title, location, url)
-    job = db.scalars(select(Job).where(Job.canonical_key == key)).first()
-    if job is None:
-        job = Job(canonical_key=key, company=company, title=title, location=location, url=url,
-                  platform=adapter_for(url).name, match_score=match_score, raw=raw or {})
-        db.add(job)
-        db.commit()
+def upsert_job(*, company, title, location, url, match_score=None, raw=None) -> Job:
+    job, _ = Job.objects.get_or_create(
+        canonical_key=canonical_job_key(company, title, location, url),
+        defaults={"company": company, "title": title, "location": location, "url": url,
+                  "platform": adapter_for(url).name, "match_score": match_score, "raw": raw or {}})
     return job
 
 
-def queue_application(db, user_id: int, job_id: int, resume_path: str | None) -> Application:
-    existing = db.scalars(select(Application).where(Application.user_id == user_id,
-                                                    Application.job_id == job_id)).first()
+def queue_application(user_id: int, job_id: int, resume_path: str | None) -> Application:
+    existing = Application.objects.filter(user_id=user_id, job_id=job_id).first()
     if existing:
         if existing.status in (AppStatus.FAILED, AppStatus.NEEDS_ATTENTION):
             existing.status = AppStatus.QUEUED  # retry allowed after resolving issue
-            db.commit()
+            existing.save()
             return existing
-        raise WorkflowError(f"Already have application #{existing.id} for this job ({existing.status.value})")
-    app = Application(user_id=user_id, job_id=job_id, resume_path=resume_path)
-    db.add(app)
+        raise WorkflowError(f"Already have application #{existing.id} for this job ({existing.status})")
     try:
-        db.commit()
+        with transaction.atomic():
+            return Application.objects.create(user_id=user_id, job_id=job_id, resume_path=resume_path)
     except IntegrityError:
-        db.rollback()
         raise WorkflowError("Duplicate application")
-    return app
 
 
 # ----------------------------------------------------------------- prepare
-def _get(db, app_id: int, user_id: int) -> Application:
-    app = db.get(Application, app_id)
-    if app is None or app.user_id != user_id:  # strict per-user isolation
+def get_application(app_id: int, user_id: int) -> Application:
+    app = Application.objects.select_related("job").filter(pk=app_id, user_id=user_id).first()
+    if app is None:  # strict per-user isolation
         raise WorkflowError("Application not found")
     return app
 
 
 async def prepare(app_id: int, user_id: int) -> AppStatus:
     """Open the page, understand the form, fill known answers, queue missing ones."""
-    with SessionLocal() as db:
-        app = _get(db, app_id, user_id)
-        user = db.get(User, user_id)
-        job = app.job
-        adapter = adapter_for(job.url)
-        memory = ApplicationMemory(db, user_id)
+    app = await sync_to_async(get_application)(app_id, user_id)
+    user = await User.objects.aget(pk=user_id)
+    job = app.job
+    adapter = adapter_for(job.url)
+    memory = ApplicationMemory(user_id)
 
-        if adapter.mode == Mode.ASSISTED:
-            # No automation on this site: prepare an answer sheet from memory instead.
-            app.form_schema = []
-            app.status = AppStatus.AWAITING_REVIEW
-            db.commit()
-            return app.status
+    if adapter.mode == Mode.ASSISTED:
+        # No automation on this site: prepare an answer sheet from memory instead.
+        app.form_schema = []
+        app.status = AppStatus.AWAITING_REVIEW
+        await app.asave()
+        return app.status
 
-        page = None
-        try:
-            ctx = await browsers.open_context(user_id, adapter.name)
-        except Exception as e:
-            log.exception("browser start failed")
-            app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, "Could not start the browser engine: " + redact(str(e))[:300]
-            db.commit()
-            return app.status
-        try:
-            page = await ctx.new_page()
-            if adapter.requires_login:
-                await page.goto(job.url)
-                if not await adapter.is_logged_in(page):
-                    mark_expired(user_id, adapter.name)
-                    app.status = AppStatus.AUTH_REQUIRED
-                    db.commit()
-                    return app.status
-            await adapter.open_application(page, job.url)
-            if not await adapter.is_job_active(page):
-                app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, "Job is no longer active"
-                db.commit()
+    page = None
+    try:
+        ctx = await browsers.open_context(user_id, adapter.session_key(job.url))
+    except Exception as e:
+        log.exception("browser start failed")
+        app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, "Could not start the browser engine: " + redact(str(e))[:300]
+        await app.asave()
+        return app.status
+    try:
+        page = await ctx.new_page()
+        if adapter.requires_login:
+            await page.goto(job.url)
+            if not await adapter.is_logged_in(page):
+                await sync_to_async(mark_expired)(user_id, adapter.session_key(job.url))
+                app.status = AppStatus.AUTH_REQUIRED
+                await app.asave()
                 return app.status
-            specs = await scan_form(page)
-            values, pending = plan_fill(specs, user.profile or {}, memory)
-            # Keep answers the user already gave for this application.
-            values = {**values, **{k: v for k, v in (app.filled_values or {}).items()}}
-            pending = [p for p in pending if p.field_id not in values]
-            app.form_schema = [s.to_dict() for s in specs]
-            app.filled_values = values
-            app.pending_questions = [p.__dict__ for p in pending]
-            if pending:
-                app.status = AppStatus.AWAITING_ANSWERS
-                broker.notify(user_id, "questions", f"{len(pending)} question(s) need your answer for "
-                              f"{job.title} at {job.company}.", application_id=app.id)
-            else:
-                app.status = AppStatus.AWAITING_REVIEW
-            db.commit()
+        await adapter.open_application(page, job.url)
+        if not await adapter.is_job_active(page):
+            app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, "Job is no longer active"
+            await app.asave()
             return app.status
-        except HumanActionRequired as e:
-            app.status, app.failure_reason = AppStatus.ASSISTED, str(e)
-            db.commit()
-            broker.notify(user_id, "human_action", str(e), application_id=app.id)
-            return app.status
-        except Exception as e:
-            if page:
-                await _debug_capture(page, app.id)
-            app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, redact(str(e))[:500]
-            db.commit()
-            log.exception("prepare failed app=%s", app.id)
-            return app.status
-        finally:
-            await ctx.close()
+        specs = await scan_form(page)
+        values, pending = await sync_to_async(plan_fill)(specs, user.profile or {}, memory)
+        # Keep answers the user already gave for this application.
+        values = {**values, **{k: v for k, v in (app.filled_values or {}).items()}}
+        pending = [p for p in pending if p.field_id not in values]
+        app.form_schema = [s.to_dict() for s in specs]
+        app.filled_values = values
+        app.pending_questions = [p.__dict__ for p in pending]
+        if pending:
+            app.status = AppStatus.AWAITING_ANSWERS
+            broker.notify(user_id, "questions", f"{len(pending)} question(s) need your answer for "
+                          f"{job.title} at {job.company}.", application_id=app.id)
+        else:
+            app.status = AppStatus.AWAITING_REVIEW
+        await app.asave()
+        return app.status
+    except HumanActionRequired as e:
+        app.status, app.failure_reason = AppStatus.ASSISTED, str(e)
+        await app.asave()
+        broker.notify(user_id, "human_action", str(e), application_id=app.id)
+        return app.status
+    except Exception as e:
+        if page:
+            await _debug_capture(page, app.id)
+        app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, redact(str(e))[:500]
+        await app.asave()
+        log.exception("prepare failed app=%s", app.id)
+        return app.status
+    finally:
+        await ctx.close()
 
 
 async def _debug_capture(page, app_id: int):
@@ -187,16 +175,17 @@ async def _debug_capture(page, app_id: int):
     try:
         d = Path(settings.data_dir) / "debug" / str(app_id)
         d.mkdir(parents=True, exist_ok=True)
-        await page.screenshot(path=str(d / f"{utcnow():%Y%m%dT%H%M%S}.png"))
+        await page.screenshot(path=str(d / f"{timezone.now():%Y%m%dT%H%M%S}.png"))
     except Exception:
         pass
 
 
 # ----------------------------------------------------------------- answers
-def answer_questions(db, app_id: int, user_id: int, answers: dict[str, dict]) -> Application:
+@transaction.atomic
+def answer_questions(app_id: int, user_id: int, answers: dict[str, dict]) -> Application:
     """answers: {field_id: {"value": str, "save": bool}}. Validates, saves to memory, resumes."""
-    app = _get(db, app_id, user_id)
-    memory = ApplicationMemory(db, user_id)
+    app = get_application(app_id, user_id)
+    memory = ApplicationMemory(user_id)
     pending = {p["field_id"]: p for p in app.pending_questions}
     errors = {}
     values = dict(app.filled_values or {})
@@ -215,28 +204,27 @@ def answer_questions(db, app_id: int, user_id: int, answers: dict[str, dict]) ->
         if a.get("save", True):
             memory.save(q["question"], val, category=q["category"], source="user_prompt", confirmed=True)
         pending.pop(fid)
-    if errors:
-        db.rollback()
+    if errors:  # the transaction rolls back anything saved above
         raise WorkflowError(json.dumps(errors))
     app.filled_values = values
     app.pending_questions = list(pending.values())
     if not app.pending_questions and app.status == AppStatus.AWAITING_ANSWERS:
         app.status = AppStatus.AWAITING_REVIEW
-    db.commit()
+    app.save()
     return app
 
 
 # ----------------------------------------------------------------- review
-def build_review(db, app_id: int, user_id: int) -> dict:
-    app = _get(db, app_id, user_id)
-    user, job = db.get(User, user_id), app.job
+def build_review(app_id: int, user_id: int) -> dict:
+    app = get_application(app_id, user_id)
+    user, job = User.objects.get(pk=user_id), app.job
     p = user.profile or {}
     specs = [FieldSpec(**s) for s in app.form_schema]
     vals = app.filled_values or {}
     screening = [{"field_id": s.field_id, "question": s.label, "answer": vals.get(s.field_id),
                   "sensitive": s.sensitive, "required": s.required} for s in specs if s.kind != "file"]
     sal = next((vals.get(s.field_id) for s in specs if s.category == "expected_salary"), None)
-    memo = {r.category: r.answer for r in ApplicationMemory(db, user_id).list() if r.confirmed}
+    memo = {r.category: r.answer for r in ApplicationMemory(user_id).list() if r.confirmed}
     missing = [x["question"] for x in screening if x["required"] and not x["answer"]]
     resume_ok = bool(app.resume_path and Path(app.resume_path).is_file())
     needs_file = any(s.kind == "file" for s in specs)
@@ -274,27 +262,28 @@ def _hash(review: dict) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def decide(db, app_id: int, user_id: int, decision: str, snapshot_hash: str) -> Application:
+def decide(app_id: int, user_id: int, decision: str, snapshot_hash: str) -> Application:
     """decision: approve | draft | cancel. Approval binds to the exact reviewed snapshot."""
-    app = _get(db, app_id, user_id)
-    review = build_review(db, app_id, user_id)
+    app = get_application(app_id, user_id)
+    review = build_review(app_id, user_id)
     if decision == "approve":
         if app.status not in (AppStatus.AWAITING_REVIEW, AppStatus.DRAFT):
-            raise WorkflowError(f"Cannot approve from state {app.status.value}")
+            raise WorkflowError(f"Cannot approve from state {app.status}")
         if snapshot_hash != review["snapshot_hash"]:
             raise WorkflowError("Application changed since you reviewed it; please review again")
         if not review["validation"]["complete"]:
             raise WorkflowError("Application is incomplete; resolve validation issues first")
         app.status = AppStatus.APPROVED
-        db.add(UserConsentRecord(user_id=user_id, consent_type="submit_application", scope=str(app.id), granted=True))
+        UserConsentRecord.objects.create(user_id=user_id, consent_type="submit_application", scope=str(app.id),
+                                         granted=True)
     elif decision == "draft":
         app.status = AppStatus.DRAFT
     elif decision == "cancel":
         app.status = AppStatus.CANCELLED
     else:
         raise WorkflowError("Unknown decision")
-    db.add(ApplicationReviewRecord(application_id=app.id, snapshot=review, decision=decision))
-    db.commit()
+    app.save()
+    ApplicationReviewRecord.objects.create(application_id=app.id, snapshot=review, decision=decision)
     return app
 
 
@@ -314,62 +303,63 @@ def _remap(old_specs: list[dict], new_specs: list[FieldSpec], values: dict[str, 
 
 # ----------------------------------------------------------------- submit
 async def submit(app_id: int, user_id: int) -> AppStatus:
-    with SessionLocal() as db:
-        app = _get(db, app_id, user_id)
-        approved = db.scalars(select(ApplicationReviewRecord).where(
-            ApplicationReviewRecord.application_id == app.id).order_by(ApplicationReviewRecord.id.desc())).first()
-        if app.status != AppStatus.APPROVED or not approved or approved.decision != "approve":
-            raise WorkflowError("Submission requires explicit user approval of the final review")
-        job = app.job
-        adapter = adapter_for(job.url)
-        if adapter.mode == Mode.ASSISTED:
-            app.status = AppStatus.ASSISTED
-            db.commit()
-            broker.notify(user_id, "assisted", f"{adapter.name} does not permit automated submission. Open "
-                          f"{job.url} and submit using your prepared answers.", application_id=app.id)
-            return app.status
-
-        app.status = AppStatus.SUBMITTING
-        db.commit()
-        page = None
-        try:
-            ctx = await browsers.open_context(user_id, adapter.name)
-        except Exception as e:
-            log.exception("browser start failed")
-            app.status, app.failure_reason = AppStatus.FAILED, "Could not start the browser engine: " + redact(str(e))[:300]
-            db.commit()
-            return app.status
-        try:
-            page = await ctx.new_page()
-            await adapter.open_application(page, job.url)
-            if not await adapter.is_job_active(page):
-                raise WorkflowError("Job is no longer accepting applications")
-            specs = await scan_form(page)
-            values = _remap(app.form_schema, specs, app.filled_values or {})
-            await apply_values(page, specs, values, app.resume_path)
-            problems = await validate_form(page, specs)
-            if problems:
-                raise WorkflowError("Validation failed: " + "; ".join(problems))
-            result = await adapter.submit(page)
-            if not result.success:
-                raise WorkflowError(result.reason or "Submission not confirmed")
-            app.status, app.confirmation_ref, app.submitted_at = AppStatus.SUBMITTED, result.confirmation, utcnow()
-            app.failure_reason = None
-            db.commit()
-            broker.notify(user_id, "submitted", f"Applied to {job.title} at {job.company}.", application_id=app.id,
-                          confirmation=result.confirmation)
-        except HumanActionRequired as e:
-            app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, str(e)
-            db.commit()
-            broker.notify(user_id, "human_action", str(e), application_id=app.id)
-        except Exception as e:
-            if page:
-                await _debug_capture(page, app.id)
-            # Never claim success without confirmation.
-            app.status, app.failure_reason = AppStatus.FAILED, redact(str(e))[:500]
-            db.commit()
-            broker.notify(user_id, "failed", f"Application to {job.company} failed: {app.failure_reason}",
-                          application_id=app.id)
-        finally:
-            await ctx.close()
+    app = await sync_to_async(get_application)(app_id, user_id)
+    approved = await ApplicationReviewRecord.objects.filter(application_id=app.id).order_by("-id").afirst()
+    if app.status != AppStatus.APPROVED or not approved or approved.decision != "approve":
+        raise WorkflowError("Submission requires explicit user approval of the final review")
+    job = app.job
+    adapter = adapter_for(job.url)
+    if adapter.mode == Mode.ASSISTED:
+        app.status = AppStatus.ASSISTED
+        await app.asave()
+        broker.notify(user_id, "assisted", f"{adapter.name} does not permit automated submission. Open "
+                      f"{job.url} and submit using your prepared answers.", application_id=app.id)
         return app.status
+
+    # Claim the application in one statement, so two clicks can't both submit it.
+    if not await Application.objects.filter(pk=app.id, status=AppStatus.APPROVED).aupdate(
+            status=AppStatus.SUBMITTING):
+        raise WorkflowError("This application is already being submitted")
+    app.status = AppStatus.SUBMITTING
+    page = None
+    try:
+        ctx = await browsers.open_context(user_id, adapter.session_key(job.url))
+    except Exception as e:
+        log.exception("browser start failed")
+        app.status, app.failure_reason = AppStatus.FAILED, "Could not start the browser engine: " + redact(str(e))[:300]
+        await app.asave()
+        return app.status
+    try:
+        page = await ctx.new_page()
+        await adapter.open_application(page, job.url)
+        if not await adapter.is_job_active(page):
+            raise WorkflowError("Job is no longer accepting applications")
+        specs = await scan_form(page)
+        values = _remap(app.form_schema, specs, app.filled_values or {})
+        await apply_values(page, specs, values, app.resume_path)
+        problems = await validate_form(page, specs)
+        if problems:
+            raise WorkflowError("Validation failed: " + "; ".join(problems))
+        result = await adapter.submit(page)
+        if not result.success:
+            raise WorkflowError(result.reason or "Submission not confirmed")
+        app.status, app.confirmation_ref, app.submitted_at = AppStatus.SUBMITTED, result.confirmation, timezone.now()
+        app.failure_reason = None
+        await app.asave()
+        broker.notify(user_id, "submitted", f"Applied to {job.title} at {job.company}.", application_id=app.id,
+                      confirmation=result.confirmation)
+    except HumanActionRequired as e:
+        app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, str(e)
+        await app.asave()
+        broker.notify(user_id, "human_action", str(e), application_id=app.id)
+    except Exception as e:
+        if page:
+            await _debug_capture(page, app.id)
+        # Never claim success without confirmation.
+        app.status, app.failure_reason = AppStatus.FAILED, redact(str(e))[:500]
+        await app.asave()
+        broker.notify(user_id, "failed", f"Application to {job.company} failed: {app.failure_reason}",
+                      application_id=app.id)
+    finally:
+        await ctx.close()
+    return app.status

@@ -6,7 +6,7 @@ from .config import settings as app_settings
 
 SECRET_KEY = app_settings.secret_key
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
-ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver",
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver", ".devtunnels.ms",
                  *filter(None, os.getenv("DOMAIN", "").split(",")),
                  *filter(None, os.getenv("DJANGO_ALLOWED_HOSTS", "").split(","))]
 
