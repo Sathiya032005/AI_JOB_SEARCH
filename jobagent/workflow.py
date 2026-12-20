@@ -118,7 +118,7 @@ async def prepare(app_id: int, user_id: int) -> AppStatus:
 
     page = None
     try:
-        ctx = await browsers.open_context(user_id, adapter.name)
+        ctx = await browsers.open_context(user_id, adapter.session_key(job.url))
     except Exception as e:
         log.exception("browser start failed")
         app.status, app.failure_reason = AppStatus.NEEDS_ATTENTION, "Could not start the browser engine: " + redact(str(e))[:300]
@@ -129,7 +129,7 @@ async def prepare(app_id: int, user_id: int) -> AppStatus:
         if adapter.requires_login:
             await page.goto(job.url)
             if not await adapter.is_logged_in(page):
-                await sync_to_async(mark_expired)(user_id, adapter.name)
+                await sync_to_async(mark_expired)(user_id, adapter.session_key(job.url))
                 app.status = AppStatus.AUTH_REQUIRED
                 await app.asave()
                 return app.status
@@ -323,7 +323,7 @@ async def submit(app_id: int, user_id: int) -> AppStatus:
     app.status = AppStatus.SUBMITTING
     page = None
     try:
-        ctx = await browsers.open_context(user_id, adapter.name)
+        ctx = await browsers.open_context(user_id, adapter.session_key(job.url))
     except Exception as e:
         log.exception("browser start failed")
         app.status, app.failure_reason = AppStatus.FAILED, "Could not start the browser engine: " + redact(str(e))[:300]

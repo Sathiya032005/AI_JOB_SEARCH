@@ -9,6 +9,7 @@ and they still submit only after explicit approval. Review each platform's curre
 terms before you change a mode.
 """
 import re
+from urllib.parse import urlsplit
 
 from .base import Mode, PlatformAdapter
 
@@ -40,6 +41,9 @@ class WorkdayAdapter(PlatformAdapter):
     name = "workday"
     domains = ("myworkdayjobs.com",)
     requires_login = True
+
+    def session_key(self, url: str) -> str:
+        return f"workday:{(urlsplit(url).hostname or 'unknown').lower()}"[:64]
 
     async def is_logged_in(self, page) -> bool:
         return await page.get_by_role("button", name=re.compile(r"sign out|account settings", re.I)).count() > 0

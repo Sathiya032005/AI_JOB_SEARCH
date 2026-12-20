@@ -1,4 +1,6 @@
-# Job Application Agent (Python + Playwright)
+# JobPilot: job search and application assistant
+
+Built with Django, PostgreSQL and Playwright.
 
 Upload a resume, get a ranked list of matching jobs, and apply. JobPilot can also prepare
 application answers from your confirmed profile; nothing is submitted until you approve it.
@@ -23,53 +25,74 @@ application answers from your confirmed profile; nothing is submitted until you 
 Without an Adzuna or SerpApi key you will see mostly remote jobs. The keys are read from environment variables
 (`.env` with Docker). Adzuna and SerpApi have not been tested with real keys yet.
 
-## Setup on a new computer (Windows)
+## Quick start: clone and run on another computer
 
-Built with **Django** and **PostgreSQL**.
+Install three programs first, then run a few commands.
 
-### 1. Install these first
-- [Python 3.12](https://www.python.org/downloads/) (tick **Add python.exe to PATH** while installing)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/), which runs PostgreSQL
+| Install | Why | Check it works |
+|---|---|---|
+| [Git](https://git-scm.com/downloads) | to download the project | `git --version` |
+| [Python 3.12](https://www.python.org/downloads/) (Windows: tick **Add python.exe to PATH**) | runs the app | `python --version` |
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | runs the PostgreSQL database | `docker --version` |
 
-### 2. Get the project
-Clone the repository, or copy the project folder. If you copy it, leave out `.venv` and `.env`: the first is rebuilt
-below, and the second holds your own keys and password.
-
-### 3. Install (once)
-Open PowerShell in the project folder:
+### Windows (PowerShell)
 ```powershell
+git clone git@github.com:Sathiya032005/AI_JOB_SEARCH.git
+cd AI_JOB_SEARCH
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
-
-## Run
-Start Docker Desktop, wait until it says it is running, then in the project folder:
+Start **Docker Desktop** and wait until it says it is running. Then:
 ```powershell
 .\run.ps1
 ```
-If PowerShell says running scripts is disabled:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\run.ps1
-```
 Open **http://127.0.0.1:8000**, click **Create an account**, upload your resume, save your profile and press
-**Search for jobs**. To stop the app, press `Ctrl+C` in PowerShell.
+**Search for jobs**. Press `Ctrl+C` in PowerShell to stop the app.
 
-The first run takes a few minutes: it downloads PostgreSQL and the browser engine, creates a database password in
-`.env`, and creates the tables. Security keys are created automatically.
+If PowerShell says running scripts is disabled, use `powershell -ExecutionPolicy Bypass -File .\run.ps1`.
+If `git clone` with `git@github.com:` asks for a key, use the HTTPS address instead:
+`https://github.com/Sathiya032005/AI_JOB_SEARCH.git`.
+
+### macOS or Linux (not tested yet)
+```bash
+git clone git@github.com:Sathiya032005/AI_JOB_SEARCH.git
+cd AI_JOB_SEARCH
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env            # then open .env and set POSTGRES_PASSWORD=any-password-you-like
+docker compose up -d --wait db
+.venv/bin/python run.py
+```
+On Linux the browser engine may need system libraries: `.venv/bin/python -m playwright install-deps chromium`.
+
+### What happens on the first run
+`run.ps1` and `run.py` do these for you, so you do not have to:
+1. Create a database password and save it in `.env` (Windows script only; on macOS/Linux you set it in the step above).
+2. Start PostgreSQL in Docker on port **5433**.
+3. Create the database tables.
+4. Create the security keys, saved in `%LOCALAPPDATA%\JobPilot\keys.json` (macOS/Linux: `~/.local/share/JobPilot/keys.json`).
+5. Download the browser engine. This is why the first start takes a few minutes.
+
+### What is not in the download
+Git does not carry these, so they are **empty or new on every computer**:
+- `.env` (your passwords and optional API keys) is created fresh.
+- **Your account, saved profile, jobs and answers.** The database lives on the computer where you ran the app.
+  To move them, run `docker compose exec db pg_dump -U jobpilot --clean --if-exists jobpilot > backup.sql` on the old computer and, on the
+  new one after the first start, `docker compose exec -T db psql -U jobpilot jobpilot < backup.sql`. Resume files and keys are
+  separate: copy the JobPilot folder too. Or simply create a new account and upload your resume again, which takes a minute.
+- `.venv` is rebuilt by the install command above.
+
+### Every day after that
+```powershell
+cd AI_JOB_SEARCH
+.\run.ps1            # Docker Desktop must be running
+```
+To get the latest code: `git pull`, then `.venv\Scripts\python -m pip install -r requirements.txt` and `.\run.ps1`.
 
 ### Desktop window instead of the browser
 After `run.ps1` has been run once, with Docker Desktop running:
 ```powershell
 .venv\Scripts\python jobpilot_desktop.py
-```
-
-### macOS or Linux
-Not tested yet. With Python 3.12 and Docker installed:
-```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env          # then set POSTGRES_PASSWORD to any password
-docker compose up -d --wait db
-.venv/bin/python run.py
 ```
 
 ### More job results (optional)
@@ -80,6 +103,9 @@ local jobs including India) or `SERPAPI_KEY` to `.env`, then restart the app.
 | Message | What to do |
 |---|---|
 | `Could not start PostgreSQL` | Start Docker Desktop and wait for it to finish starting |
+| `docker` is not recognized | Install Docker Desktop, then close and reopen PowerShell |
+| Page opens but shows "Something went wrong" through a tunnel or domain | Add the address to `DJANGO_ALLOWED_HOSTS` in `.env` (`.devtunnels.ms` is already allowed) |
+| `pip install` fails on `pywebview` (Linux) | It is only for the desktop window; remove that line from `requirements.txt` and install again |
 | `port is already allocated` | Another program uses port 5433: add `POSTGRES_PORT=5434` to `.env` |
 | Port 8000 already in use | Close the other copy of the app, or run `$env:JOBAGENT_PORT = "8001"` first |
 | `password authentication failed` | `.env` doesn't have the password the database was created with; restore that `.env` |

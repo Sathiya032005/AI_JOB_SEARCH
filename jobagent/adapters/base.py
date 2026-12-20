@@ -39,6 +39,10 @@ class PlatformAdapter:
     submit_button = re.compile(r"^(submit|submit application|send application|apply)$", re.I)
     success_text = re.compile(r"(application (has been )?(submitted|received)|thank you for applying|thanks for applying)", re.I)
 
+    def session_key(self, url: str) -> str:
+        """Which saved sign-in this page uses. Most sites have one; Workday has one per company."""
+        return self.name
+
     def matches(self, url: str) -> bool:
         return any(d in url for d in self.domains)
 

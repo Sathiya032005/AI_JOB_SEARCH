@@ -83,9 +83,13 @@ def wait_for(port: int, timeout=30) -> bool:
 
 
 LOADING = """<html><body style="font-family:Segoe UI,system-ui;display:grid;place-items:center;height:100vh;margin:0;
-background:#f6f7f9;color:#1c2330"><div style="text-align:center"><div style="width:56px;height:56px;border-radius:14px;
-background:#3b5bdb;color:#fff;display:grid;place-items:center;font-size:28px;font-weight:700;margin:auto">J</div>
-<h2>JobPilot</h2><p id="m" style="color:#6b7484">Starting…</p></div></body></html>"""
+background:linear-gradient(160deg,#0a1330,#10246a 65%,#09535f);color:#fff"><style>
+@keyframes p{50%{transform:scale(1.08);box-shadow:0 0 38px #2f5bff}}@keyframes s{to{transform:rotate(360deg)}}</style>
+<div style="text-align:center"><div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#2f5bff,#00b8a9);
+display:grid;place-items:center;font-size:30px;font-weight:700;margin:auto;animation:p 1.6s ease-in-out infinite">J</div>
+<h2 style="margin:16px 0 6px">JobPilot</h2><p id="m" style="color:#b9c8f7;margin:0">Starting…</p>
+<div style="width:22px;height:22px;border:3px solid #00b8a9;border-right-color:transparent;border-radius:50%;margin:16px auto;animation:s .8s linear infinite"></div>
+</div></body></html>"""
 
 
 def main():
