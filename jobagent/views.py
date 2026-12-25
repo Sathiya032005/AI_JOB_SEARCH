@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Literal
@@ -19,13 +20,15 @@ from pydantic import BaseModel, SecretStr, ValidationError
 from . import jobsearch
 from . import workflow as wf
 from .adapters import Mode, adapter_for
-from .auth import make_token, read_token, throttle
+from .auth import (ip_throttle, make_token, read_token_claims, register_throttle, throttle,
+                   token_matches)
 from .config import settings
 from .matching import Candidate
 from .memory import ApplicationMemory
 from .models import (Application, JobMatch, User, UserPlatformCredential, UserPlatformSession,
                      UserSearchPreference)
 from .resume import MAX_BYTES, ResumeError, extract_text, parse_resume
+from .security import client_ip, is_public_url, password_problem
 from .sessions import broker, delete_session
 
 _background: set[asyncio.Task] = set()  # keeps running sign-ins from being garbage collected
@@ -48,10 +51,12 @@ def route(*, public: bool = False, **handlers):
         try:
             if not public:
                 token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-                uid = read_token(token) if token else None
-                if uid is None or not await User.objects.filter(pk=uid).aexists():
+                claims = read_token_claims(token) if token else None
+                pw = None if claims is None else await User.objects.filter(pk=claims[0]).values_list(
+                    "password", flat=True).afirst()
+                if pw is None or not token_matches(claims[1], pw):  # unknown user, or password changed since
                     raise ApiError(401, "Please sign in")
-                params["uid"] = uid
+                params["uid"] = claims[0]
             if inspect.iscoroutinefunction(handler):
                 out = await handler(request, **params)
             else:
@@ -99,28 +104,38 @@ def _norm_email(e: str) -> str:
 
 def register(request):
     data = body(request, Credentials)
+    ip = client_ip(request)
+    if register_throttle.blocked(ip):
+        raise ApiError(429, "Too many sign-ups from this network. Try again later.")
+    register_throttle.fail(ip)
     email, pw = _norm_email(data.email), data.password.get_secret_value()
-    if len(pw) < 8:
-        raise ApiError(400, "Password must be at least 8 characters")
+    problem = password_problem(pw, email)
+    if problem:
+        raise ApiError(400, problem)
     try:
         with transaction.atomic():
             u = User.objects.create(email=email, password=make_password(pw), profile={})
     except IntegrityError:
         raise ApiError(400, "An account with this email already exists. Sign in instead.")
-    return {"token": make_token(u.id), "email": u.email, "new": True}
+    return {"token": make_token(u.id, u.password), "email": u.email, "new": True}
 
 
 def login(request):
     data = body(request, Credentials)
     email = _norm_email(data.email)
-    if throttle.blocked(email):
+    ip = client_ip(request)
+    key = f"{ip}|{email}"
+    if throttle.blocked(key) or ip_throttle.blocked(ip):
         raise ApiError(429, "Too many attempts. Try again in 15 minutes.")
     u = User.objects.filter(email=email).first()
+    if u is None:  # same work as a real check, so response time doesn't reveal which emails exist
+        make_password(data.password.get_secret_value())
     if not u or not u.check_password(data.password.get_secret_value()):
-        throttle.fail(email)
+        throttle.fail(key)
+        ip_throttle.fail(ip)
         raise ApiError(401, "Wrong email or password")
-    throttle.reset(email)
-    return {"token": make_token(u.id), "email": u.email, "new": not u.profile}
+    throttle.reset(key)
+    return {"token": make_token(u.id, u.password), "email": u.email, "new": not u.profile}
 
 
 def get_profile(request, uid):
@@ -151,19 +166,37 @@ def own_resume(uid: int, path: str | None) -> str | None:
     return str(p)
 
 
+MAX_RESUMES = 20
+_MAGIC = {".pdf": (b"%PDF-",), ".docx": (b"PK\x03\x04",), ".doc": (b"\xd0\xcf\x11\xe0", b"PK\x03\x04")}
+
+
+def _looks_like(ext: str, data: bytes) -> bool:
+    """Check the file's own header, not just the name the browser sent."""
+    head = data[:1024].lstrip(b"\xef\xbb\xbf") if ext == ".pdf" else data[:8]
+    return any((b"%PDF-" in head[:1024]) if m == b"%PDF-" else head.startswith(m) for m in _MAGIC[ext])
+
+
 def upload_resume(request, uid):
     file = request.FILES.get("file")
     if file is None:
         raise ApiError(422, "No file was uploaded")
-    name = Path((file.name or "").replace("\\", "/")).name
-    if Path(name).suffix.lower() not in (".pdf", ".doc", ".docx"):
+    raw_name = Path((file.name or "").replace("\\", "/")).name
+    ext = Path(raw_name).suffix.lower()
+    if ext not in (".pdf", ".doc", ".docx"):
         raise ApiError(400, "Resume must be PDF or Word")
     if file.size > MAX_BYTES:
         raise ApiError(400, "Resume must be smaller than 5 MB")
+    data = file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES or not _looks_like(ext, data):
+        raise ApiError(400, "That file isn't a valid PDF or Word document")
+    stem = re.sub(r"[^\w.\- ]", "_", Path(raw_name).stem).strip(" .")[:80] or "resume"
+    name = stem + ext  # no path tricks, control characters or Windows-reserved punctuation
     d = resume_dir(uid)
     d.mkdir(parents=True, exist_ok=True)
+    if not (d / name).exists() and sum(1 for _ in d.glob("*")) >= MAX_RESUMES:
+        raise ApiError(400, f"You can keep up to {MAX_RESUMES} resumes. Re-upload under an existing name to replace one.")
     dest = d / name
-    dest.write_bytes(file.read())
+    dest.write_bytes(data)
     parsed, warning = {}, None
     try:
         parsed = parse_resume(extract_text(dest))
@@ -187,8 +220,8 @@ class ConnectBody(BaseModel):
 
 async def connect(request, uid, platform):  # the sign-in key comes from the URL, not the path
     data = body(request, ConnectBody)
-    if not jobsearch.safe_url(data.login_url):
-        raise ApiError(400, "Sign-in page must start with http:// or https://")
+    if not jobsearch.safe_url(data.login_url) or not is_public_url(data.login_url):
+        raise ApiError(400, "Sign-in page must be a public http:// or https:// address")
     adapter = adapter_for(data.login_url)
     if adapter.mode == Mode.ASSISTED:  # never take a password we won't use
         raise ApiError(400, "This site doesn't allow apps to sign in for you. Sign in on the site in your own browser.")
@@ -271,8 +304,8 @@ class JobIn(BaseModel):
 
 def create_application(request, uid):
     data = body(request, JobIn)
-    if not jobsearch.safe_url(data.url):
-        raise ApiError(400, "Job link must start with http:// or https://")
+    if not jobsearch.safe_url(data.url) or not is_public_url(data.url):
+        raise ApiError(400, "Job link must be a public http:// or https:// address")
     resume = own_resume(uid, data.resume_path)
     job = wf.upsert_job(company=data.company, title=data.title, location=data.location, url=data.url,
                         match_score=data.match_score)
@@ -401,7 +434,7 @@ def _store_matches(uid: int, out: dict) -> None:
     for p, m in out["results"]:
         job = wf.upsert_job(company=p.company, title=p.title, location=p.location, url=p.url)
         job.raw = {"source": p.source, "posted": p.posted, "salary": p.salary, "url": p.url,
-                   "description": p.description[:4000]}
+                   "description": p.description[:4000], **p.extras()}
         job.save(update_fields=["raw"])
         row = old.get(job.id) or JobMatch(user_id=uid, job_id=job.id)
         old[job.id] = row
@@ -417,18 +450,17 @@ def _store_matches(uid: int, out: dict) -> None:
 async def search_jobs(request, uid):
     c, prefs = await sync_to_async(_candidate)(uid)
     elsewhere = request.GET.get("include_elsewhere", "").lower() in ("1", "true")
-    out = await jobsearch.search(c, prefs, include_elsewhere=elsewhere)
+    query = (request.GET.get("q") or "").strip()[:100]
+    out = await jobsearch.search(c, prefs, include_elsewhere=elsewhere, query=query)
     await sync_to_async(_store_matches)(uid, out)
-    return {"found": len(out["results"]), "scanned": out["scanned"], "sources": out["sources"]}
+    return {"found": len(out["results"]), "scanned": out["scanned"], "sources": out["sources"], "query": query}
 
 
 def list_matches(request, uid):
+    """Query params: q, min_score, remote, platform, status, source, sort (score|newest|salary|company), limit, offset."""
+    from . import analytics
     rows = JobMatch.objects.filter(user_id=uid).select_related("job").order_by("-score", "id")
-    return [{"id": m.id, "score": m.score, "matched": m.matched, "missing": m.missing, "note": m.note,
-             "status": m.status, "company": m.job.company, "title": m.job.title, "location": m.job.location,
-             "url": (m.job.raw or {}).get("url") or m.job.url, "platform": m.job.platform,
-             "source": (m.job.raw or {}).get("source"), "posted": (m.job.raw or {}).get("posted"),
-             "salary": (m.job.raw or {}).get("salary")} for m in rows]
+    return analytics.match_list(rows, request.GET)
 
 
 class MatchStatus(BaseModel):
@@ -442,6 +474,36 @@ def set_match_status(request, uid, match_id):
     return {"status": data.status}
 
 
+# ----------------------------------------------------------- coaching
+class CoverLetterRequest(BaseModel):
+    tone: Literal["professional", "enthusiastic", "concise"] = "professional"
+    use_ai: bool = True
+
+
+def _coach_inputs(uid: int, match_id: int) -> tuple[dict, dict]:
+    m = JobMatch.objects.select_related("job").filter(pk=match_id, user_id=uid).first()
+    if m is None:
+        raise ApiError(404, "Job not found")
+    profile = User.objects.get(pk=uid).profile or {}
+    if not profile:
+        raise ApiError(400, "Save your profile first, so we can compare it with this job")
+    j = m.job
+    return profile, {"company": j.company, "title": j.title, "description": (j.raw or {}).get("description") or ""}
+
+
+def make_cover_letter(request, uid, match_id):
+    from . import coach
+    data = CoverLetterRequest.model_validate({}) if not request.body else body(request, CoverLetterRequest)
+    profile, job = _coach_inputs(uid, match_id)
+    return coach.cover_letter(profile, tone=data.tone, use_ai=data.use_ai, **job)
+
+
+def get_resume_tips(request, uid, match_id):
+    from . import coach
+    profile, job = _coach_inputs(uid, match_id)
+    return coach.resume_tips(profile, title=job["title"], description=job["description"])
+
+
 # ----------------------------------------------------------- app screens
 STATIC = Path(__file__).parent / "static"
 
@@ -453,4 +515,18 @@ def static_file(name: str, content_type: str):
 
 
 def health(request):
-    return JsonResponse({"ok": True})
+    """Liveness + database check for load balancers and Docker health checks."""
+    try:
+        from django.db import connection
+        with connection.cursor() as cur:
+            cur.execute("SELECT 1")
+            cur.fetchone()
+    except Exception:  # noqa: BLE001 - never leak connection details to the caller
+        logging.getLogger("jobagent").exception("health check failed")
+        return JsonResponse({"ok": False, "db": "down"}, status=503)
+    return JsonResponse({"ok": True, "db": "up"})
+
+
+def my_stats(request, uid):
+    from . import analytics
+    return analytics.compute_stats(uid)

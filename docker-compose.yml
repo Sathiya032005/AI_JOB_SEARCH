@@ -20,6 +20,9 @@ services:
     environment:
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
+      JOBAGENT_TRUST_PROXY: "1"   # Caddy sits in front and sets X-Forwarded-For / -Proto
+      JOBAGENT_SECRET_KEY: ${JOBAGENT_SECRET_KEY:?set JOBAGENT_SECRET_KEY in .env}
+      JOBAGENT_ENCRYPTION_KEY: ${JOBAGENT_ENCRYPTION_KEY:?set JOBAGENT_ENCRYPTION_KEY in .env}
     volumes: [jobpilot-data:/data]
     ports: ["127.0.0.1:8000:8000"]   # put an HTTPS reverse proxy (Caddy/nginx) in front
     depends_on:

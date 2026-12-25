@@ -1,11 +1,15 @@
 from django.urls import path
 
+from . import accounts as acct
 from . import views as v
 from .views import route
 
 urlpatterns = [
     path("auth/register", route(public=True, POST=v.register)),
     path("auth/login", route(public=True, POST=v.login)),
+    path("me/password", route(POST=acct.change_password)),
+    path("me/export", route(GET=acct.export_data)),
+    path("me", route(DELETE=acct.delete_account)),
     path("me/profile", route(GET=v.get_profile, PUT=v.set_profile)),
     path("me/resume", route(POST=v.upload_resume)),
     path("me/resumes", route(GET=v.list_resumes)),
@@ -27,9 +31,12 @@ urlpatterns = [
     path("me/applications/<int:app_id>/submit", route(POST=v.submit)),
     path("me/search/preferences", route(GET=v.get_preferences, PUT=v.set_preferences)),
     path("me/search/links", route(GET=v.get_search_links)),
+    path("me/stats", route(GET=v.my_stats)),
     path("me/jobs", route(GET=v.list_matches)),
     path("me/jobs/search", route(POST=v.search_jobs)),
     path("me/jobs/<int:match_id>/status", route(POST=v.set_match_status)),
+    path("me/jobs/<int:match_id>/cover-letter", route(POST=v.make_cover_letter)),
+    path("me/jobs/<int:match_id>/resume-tips", route(GET=v.get_resume_tips)),
     path("", v.static_file("index.html", "text/html; charset=utf-8")),
     path("manifest.webmanifest", v.static_file("manifest.webmanifest", "application/manifest+json")),
     path("sw.js", v.static_file("sw.js", "text/javascript")),
