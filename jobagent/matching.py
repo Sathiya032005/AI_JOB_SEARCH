@@ -71,7 +71,7 @@ def location_fit(where: str | None, job_location: str, remote: bool) -> tuple[fl
         return (0.9 if remote or mine == "india" else 0.6), True
     if remote and _OPEN_REGIONS.search(loc):
         return 0.9, True
-    if remote and loc.strip() in ("", "remote"):
+    if remote and not re.sub(r"\b(flexible|remote|work|from|home|anywhere|fully|only)\b|[\W_]+", "", loc):
         return 0.6, True
     if not loc.strip():
         return 0.3, True

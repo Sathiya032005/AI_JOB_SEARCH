@@ -11,5 +11,5 @@ if __name__ == "__main__":
     except Exception as e:  # job search still works; only form filling needs the browser
         print(f"Browser engine setup failed: {e}")
     import uvicorn
-    uvicorn.run("jobagent.asgi:application", host="127.0.0.1", port=int(os.getenv("JOBAGENT_PORT", "8000")),
+    uvicorn.run("jobagent.asgi:application", host=os.getenv("JOBAGENT_HOST", "127.0.0.1"), port=int(os.getenv("JOBAGENT_PORT", "8000")),
                 lifespan="off")

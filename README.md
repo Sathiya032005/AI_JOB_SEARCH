@@ -171,3 +171,13 @@ They are development aids and are not part of the app. See `.claude/skills/READM
 
 ## Not built yet
 Password reset by email, scheduled searches with alerts, tailoring a resume per job inside the app, and LLM question interpretation (`classify_question` accepts an `llm` object as an optional hook).
+
+## Android app (APK)
+`build_apk.ps1` builds `dist\JobPilot.apk`, a thin app that shows JobPilot from your PC on your phone
+(the server, database and browser engine stay on the PC).
+
+1. On the PC, start the server so the phone can reach it (PowerShell): `$env:JOBAGENT_LAN="1"; $env:JOBAGENT_HOST="0.0.0.0"; .venv\Scripts\python run.py`
+   and allow Python through Windows Firewall (private networks) when asked.
+2. Find the PC's Wi-Fi address with `ipconfig` (e.g. `192.168.1.10`).
+3. Copy `JobPilot.apk` to the phone, open it, allow "install unknown apps", install.
+4. Open JobPilot, enter `http://<PC address>:8000`, press Connect. Menu (⋮) → Change server to switch later.

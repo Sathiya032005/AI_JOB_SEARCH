@@ -170,6 +170,265 @@ Logistics
 Procurement
 Operations Management
 Data Entry
+Objective-C
+Dart
+Perl
+Bash=Shell Scripting|Shell Script
+PowerShell
+MATLAB
+Groovy
+Elixir
+Haskell
+Svelte
+Nuxt.js=NuxtJS
+Nest.js=NestJS
+Spring MVC
+Hibernate
+Entity Framework
+ASP.NET Core
+Jetpack Compose
+SwiftUI
+Xamarin
+Ionic
+Sass=SCSS
+Webpack
+Vite
+Storybook
+Jest
+Mocha
+Material UI=MUI
+WebSockets=WebSocket
+gRPC
+OAuth=OAuth2
+JWT
+SOAP
+Swagger=OpenAPI
+Celery
+DynamoDB
+Cassandra
+Neo4j
+MariaDB
+Firebase
+Supabase
+Pinecone
+Vector Databases=Vector DB|Vector Database
+Redshift
+dbt
+Informatica
+Talend
+Data Warehousing=Data Warehouse
+Data Modeling=Data Modelling
+Data Governance
+Data Pipelines=Data Pipeline
+Apache Beam
+Apache Flink=Flink
+Hive
+Kubeflow
+MLflow
+SageMaker
+Hugging Face=HuggingFace
+OpenCV
+Keras
+XGBoost
+Prompt Engineering
+Generative AI Tools
+A/B Testing=AB Testing
+Time Series
+Predictive Modeling=Predictive Modelling
+Reinforcement Learning
+MLOps
+LLMOps
+EC2
+S3
+CloudFormation
+Google Cloud Platform
+Azure DevOps
+Helm
+Prometheus
+Grafana
+Datadog
+Splunk
+ELK Stack=ELK
+Nginx
+Load Balancing
+Serverless
+Infrastructure as Code=IaC
+GitLab CI
+CircleCI
+Bitbucket
+SVN=Subversion
+Unix
+Windows Server
+Active Directory
+VMware
+Virtualization=Virtualisation
+Cloud Computing
+System Administration=Sysadmin
+Site Reliability Engineering=SRE
+TCP/IP
+DNS
+VPN
+Firewall
+Penetration Testing=Pentesting|Ethical Hacking
+SIEM
+Vulnerability Assessment
+Network Security
+Cloud Security
+Incident Response
+GDPR
+ISO 27001
+SOC 2
+Risk Management
+Load Testing=Performance Testing
+JMeter
+Appium
+TestNG
+Cucumber
+BDD
+TDD=Test Driven Development
+Unit Testing
+Integration Testing
+Regression Testing
+UAT=User Acceptance Testing
+Bug Tracking
+Confluence
+Trello
+Asana
+Microsoft Office=MS Office
+PowerPoint=MS PowerPoint
+Outlook
+Google Sheets
+Google Workspace=G Suite
+SharePoint
+Power Apps
+Power Query
+DAX
+SSRS
+SSIS
+Qlik=QlikView|Qlik Sense
+Alteryx
+SAS
+SPSS
+Minitab
+Six Sigma=Lean Six Sigma
+Kanban
+SDLC
+PMP
+Prince2
+Requirements Gathering
+User Stories
+Product Roadmap
+Wireframing=Wireframes
+User Research
+Design Thinking
+Adobe XD
+InVision
+Adobe Premiere Pro=Premiere Pro
+After Effects
+Video Editing
+Motion Graphics
+Graphic Design
+3D Modeling
+AutoCAD
+SolidWorks
+Revit
+CATIA
+ANSYS
+PLC
+SCADA
+Embedded Systems=Embedded C
+IoT=Internet of Things
+Arduino
+Raspberry Pi
+VLSI
+Verilog
+FPGA
+Blockchain
+Solidity
+Smart Contracts
+Web3
+Unreal Engine
+Game Development
+AR/VR=Augmented Reality|Virtual Reality
+Technical Writing
+Public Relations=PR
+Influencer Marketing
+Affiliate Marketing
+Marketing Automation
+Marketing Analytics
+Brand Management
+Market Research
+Competitor Analysis
+Conversion Rate Optimization=CRO
+Mailchimp
+Klaviyo
+Semrush
+Ahrefs
+Google Tag Manager=GTM
+Google Search Console
+LinkedIn Ads
+TikTok Ads
+YouTube Ads
+Amazon Listing Optimization=Listing Optimization
+Amazon A+ Content=A+ Content
+Helium 10
+Jungle Scout
+Walmart Marketplace
+Flipkart
+Dropshipping
+Account Management
+Client Relationship Management=Client Management
+Cold Calling
+Negotiation
+Salesforce CRM
+B2B Sales
+B2C Sales
+Inside Sales
+Telecalling
+Customer Success
+Customer Experience
+Zendesk
+Freshdesk
+Call Center=Call Centre|BPO
+Technical Support
+Help Desk=Helpdesk
+Accounts Payable
+Accounts Receivable
+General Ledger
+Reconciliation
+Financial Reporting
+Cost Accounting
+GAAP
+IFRS
+Income Tax
+TDS
+Zoho Books
+Xero
+SAP FICO=SAP FI|SAP CO
+Investment Banking
+Equity Research
+Credit Analysis
+Underwriting
+Talent Management
+Employee Engagement
+Payroll Processing
+Performance Management
+Training and Development=L&D
+Warehouse Management
+Vendor Management
+Demand Planning
+Inventory Control
+Order Management
+Fleet Management
+Quality Assurance=QA
+Quality Control=QC
+Food Safety
+Clinical Research
+Patient Care
+Nursing
+Pharmacovigilance
+Medical Coding
+Curriculum Development
 """
 
 ALIASES: dict[str, str] = {}
