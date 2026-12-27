@@ -6,7 +6,7 @@ from django.core import signing
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 
-from jobagent import auth
+from jobagent.api import auth
 from jobagent.models import Application, Job, User, UserApplicationAnswer
 from jobagent.security import is_public_url, password_problem, redact
 
@@ -226,7 +226,7 @@ def test_export_contains_own_data_only():
 def test_delete_account_removes_everything():
     c, h, u = seed("d1@x.io")
     _, _, other = seed("d2@x.io")
-    from jobagent.views import resume_dir
+    from jobagent.api.views import resume_dir
     assert resume_dir(u.id).exists()
     assert c.delete("/me", {"password": "nope-nope-1"}, content_type="application/json", headers=h).status_code == 403
     assert User.objects.filter(pk=u.id).exists()
@@ -255,6 +255,6 @@ def test_cannot_touch_other_users_objects():
     b.delete(f"/me/answers/{ans_id}", headers=hb)
     assert UserApplicationAnswer.objects.filter(pk=ans_id).exists()
     r = post(b, "/me/applications", {"company": "A", "title": "B", "url": "https://x.io/z",
-                                    "resume_path": str(__import__("jobagent.views", fromlist=["x"]).resume_dir(ua.id) / "cv.pdf")},
+                                    "resume_path": str(__import__("jobagent.api.views", fromlist=["x"]).resume_dir(ua.id) / "cv.pdf")},
              headers=hb)
     assert r.status_code == 400  # can't attach another user's resume

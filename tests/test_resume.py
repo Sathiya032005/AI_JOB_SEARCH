@@ -3,8 +3,8 @@ from datetime import date
 
 import pytest
 
-from jobagent.resume import clean_text, parse_resume, split_sections, years_of_experience
-from jobagent.taxonomy import extract_skills
+from jobagent.career.resume import clean_text, parse_resume, split_sections, years_of_experience
+from jobagent.jobs.taxonomy import extract_skills
 
 SPACED = """PRIYA SHARMA
 Senior Data Analyst  |  Bengaluru
@@ -90,3 +90,11 @@ def test_expanded_taxonomy(text, expected):
 
 def test_taxonomy_ignores_plain_english():
     assert extract_skills("Good word processing and lean thinking, shell company audit") == []
+
+
+@pytest.mark.parametrize("line,want", [
+    ("Robotics Engineer, Acme", "Robotics Engineer"), ("Senior Embedded Software Engineer | Bosch", "Senior Embedded Software Engineer"),
+    ("Mechanical Design Engineer", "Mechanical Design Engineer"), ("Python Developer - Globex", "Python Developer")])
+def test_titles_outside_software_are_read(line, want):
+    text = f"Asha Rao\nasha@x.io\nSkills\nPython\nExperience\n{line}\nJan 2023 - Present\nBuilt things\nEducation\nB.Tech\n"
+    assert parse_resume(text)["job_titles"] == [want]

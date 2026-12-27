@@ -4,8 +4,8 @@ import sqlite3
 import pytest
 from django.core.management import call_command
 
+from jobagent.applications.workflow import queue_application, upsert_job
 from jobagent.models import Application, AppStatus, User
-from jobagent.workflow import queue_application, upsert_job
 
 # Column layout written by the earlier SQLite version.
 OLD = """

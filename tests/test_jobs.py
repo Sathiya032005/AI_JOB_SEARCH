@@ -8,10 +8,10 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 
-from jobagent import jobsearch
-from jobagent.matching import Candidate, location_fit, score_job
-from jobagent.resume import ResumeError, extract_text, parse_resume, split_sections, years_of_experience
-from jobagent.taxonomy import extract_skills
+from jobagent.career.resume import ResumeError, extract_text, parse_resume, split_sections, years_of_experience
+from jobagent.jobs import jobsearch
+from jobagent.jobs.matching import Candidate, location_fit, score_job
+from jobagent.jobs.taxonomy import extract_skills
 
 RESUME = """Ravi Kumar
 Python Developer | Hyderabad, India
@@ -186,7 +186,7 @@ def test_search_flow(monkeypatch):
     other_site = c.post("/me/platforms/x/connect", {"login_url": "https://job-boards.greenhouse.io/acme",
                                                     "username": "a", "password": "secret"}, headers=other, **as_json)
     assert other_site.status_code == 400 and "Workday" in other_site.json()["detail"]
-    from jobagent.adapters import adapter_for
+    from jobagent.applications.adapters import adapter_for
     keys = {adapter_for(u).session_key(u) for u in ("https://acme.wd1.myworkdayjobs.com/en-US/x/job/1",
                                                     "https://acme.wd1.myworkdayjobs.com/other",
                                                     "https://globex.wd5.myworkdayjobs.com/x")}
@@ -195,9 +195,32 @@ def test_search_flow(monkeypatch):
 
 
 def test_font_and_shell_are_served(client):
-    r = client.get("/fonts/sora.woff2")
+    import re
+    r = client.get("/fonts/inter.woff2")
     assert r.status_code == 200 and r["Content-Type"] == "font/woff2"
+    # every file the page and the offline cache ask for must exist, or the app opens without styles or not at all
+    page, worker = client.get("/").content.decode(), client.get("/sw.js").content.decode()
+    asked = set(re.findall(r'(?:href|src)="(/[\w./-]+)"', page)) | set(re.findall(r"'(/[\w./-]*)'", worker.split("SHELL = [")[1].split("]")[0]))
+    asked |= set(re.findall(r"url\((/[^)]+)\)", client.get("/app.css").content.decode()))
+    assert {"/app.css", "/fonts/inter.woff2", "/app.js"} <= asked
+    assert {p: client.get(p).status_code for p in asked} == dict.fromkeys(asked, 200)
     assert client.get("/fonts/../settings.py").status_code == 404
+
+
+def test_screens_are_joined_compressed_and_sent_once(client):
+    import gzip
+
+    from jobagent.api import screens
+    on_disk = {f.relative_to(screens.STATIC).as_posix() for f in screens.STATIC.rglob("*") if f.suffix in (".js", ".css")} - {"sw.js"}
+    assert on_disk == set(screens.SCRIPTS + screens.STYLES)  # a new file must be added to the list, or it never loads
+    plain = client.get("/app.js")
+    packed = client.get("/app.js", headers={"Accept-Encoding": "gzip, br"})
+    assert "Content-Encoding" not in plain and packed["Content-Encoding"] == "gzip"
+    assert gzip.decompress(packed.content) == plain.content and len(packed.content) < len(plain.content) / 2
+    assert packed["Cache-Control"] == "no-cache" and "Accept-Encoding" in packed["Vary"]
+    again = client.get("/app.js", headers={"Accept-Encoding": "gzip, br", "If-None-Match": packed["ETag"]})
+    assert again.status_code == 304 and not again.content
+    assert client.get("/me/jobs")["Cache-Control"] == "no-store"
 
 
 # ------------------------------------------------ normalisation and sources
@@ -346,7 +369,7 @@ def test_dedupe_across_sources_and_ranking():
 
 
 def test_keyword_query_filters_postings():
-    from jobagent.jobsearch import Posting, _matches_query, _query_terms
+    from jobagent.jobs.jobsearch import Posting, _matches_query, _query_terms
     terms = _query_terms("Robotics engineer")
     mk = lambda t, d="": Posting(source="test", title=t, company="Acme", url="https://x.example/1", description=d)
     assert _matches_query(mk("Robotics Software Engineer"), terms)

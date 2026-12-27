@@ -1,8 +1,9 @@
 from django.urls import path
 
-from . import accounts as acct
-from . import views as v
-from .views import route
+from .api import accounts as acct
+from .api import automation_views, company_views, core_views, interview_views, prep_views, screens
+from .api import views as v
+from .api.views import route
 
 urlpatterns = [
     path("auth/register", route(public=True, POST=v.register)),
@@ -37,10 +38,11 @@ urlpatterns = [
     path("me/jobs/<int:match_id>/status", route(POST=v.set_match_status)),
     path("me/jobs/<int:match_id>/cover-letter", route(POST=v.make_cover_letter)),
     path("me/jobs/<int:match_id>/resume-tips", route(GET=v.get_resume_tips)),
-    path("", v.static_file("index.html", "text/html; charset=utf-8")),
-    path("manifest.webmanifest", v.static_file("manifest.webmanifest", "application/manifest+json")),
-    path("sw.js", v.static_file("sw.js", "text/javascript")),
-    path("icon.svg", v.static_file("icon.svg", "image/svg+xml")),
-    path("fonts/sora.woff2", v.static_file("fonts/sora.woff2", "font/woff2")),
     path("healthz", v.health),
+    *core_views.urlpatterns,
+    *interview_views.urlpatterns,
+    *company_views.urlpatterns,
+    *automation_views.urlpatterns,
+    *prep_views.urlpatterns,
+    *screens.urlpatterns,
 ]

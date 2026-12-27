@@ -5,7 +5,8 @@ import httpx
 import pytest
 from django.test import Client
 
-from jobagent import coach
+from jobagent.assist import ai
+from jobagent.career import coach
 from jobagent.models import Job, JobMatch, User
 
 PROFILE = {
@@ -44,7 +45,7 @@ def test_cover_letter_template_is_grounded():
     text = r["cover_letter"]
     assert r["source"] == "template"
     assert text.startswith("Dear Globex Hiring Team,") and "Ravi Kumar" in text and "ravi@x.io" in text
-    assert "3 years of experience as a Python Developer" in text
+    assert "3 years of professional experience" in text
     assert "Built REST APIs in Django" in text  # quoted from the user's own resume
     assert "Kubernetes" not in text  # a skill they lack is never claimed
     assert "[Your name]" not in text and r["warnings"] == []
@@ -61,7 +62,7 @@ def _fake_anthropic(monkeypatch, text, seen=None):
             seen.append((url, kw))
         return httpx.Response(200, json={"content": [{"type": "text", "text": text}]},
                               request=httpx.Request("POST", url))
-    monkeypatch.setattr(coach.httpx, "post", post)
+    monkeypatch.setattr(ai.httpx, "post", post)
 
 
 def test_ai_used_only_with_key_and_falls_back(monkeypatch):
@@ -72,6 +73,11 @@ def test_ai_used_only_with_key_and_falls_back(monkeypatch):
     assert coach.cover_letter(PROFILE, company="G", title="T", description=JD)["source"] == "template"
     assert seen == []  # no key, no call
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setattr(ai, "ollama_models", lambda refresh=False: None)
+    assert coach.cover_letter(PROFILE, company="G", title="T", description=JD)["source"] == "template"
+    assert seen == []  # a key alone isn't permission to send a resume to a cloud service
+    monkeypatch.setenv("AI_PROVIDER", "anthropic")
     r = coach.cover_letter(PROFILE, company="G", title="T", description=JD)
     assert r["source"] == "ai" and r["cover_letter"] == letter
     assert seen[0][1]["json"]["model"] == "claude-sonnet-5-5" and seen[0][1]["headers"]["x-api-key"] == "sk-test"
@@ -79,7 +85,7 @@ def test_ai_used_only_with_key_and_falls_back(monkeypatch):
     # an invented years claim is rejected, and a broken API falls back
     _fake_anthropic(monkeypatch, letter + " I have 12 years of experience.")
     assert coach.cover_letter(PROFILE, company="G", title="T", description=JD)["source"] == "template"
-    monkeypatch.setattr(coach.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("down")))
+    monkeypatch.setattr(ai.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("down")))
     assert coach.cover_letter(PROFILE, company="G", title="T", description=JD)["source"] == "template"
     assert coach.cover_letter(PROFILE, company="G", title="T", description=JD, use_ai=False)["source"] == "template"
 

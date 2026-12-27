@@ -2,8 +2,14 @@ __pycache__/
 *.pyc
 .venv/
 *.db
+*.sql
+*.sql.gz
+backups/
 .env
 data/
 build/
 dist/
 *.spec
+hs_err_pid*.log
+.pytest_cache/
+.github/modernize/

@@ -1,6 +1,6 @@
 import pytest
 
-from jobagent.auth import reset_limiters
+from jobagent.api.auth import reset_limiters
 
 
 @pytest.fixture(autouse=True)

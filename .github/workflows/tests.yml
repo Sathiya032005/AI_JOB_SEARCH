@@ -1,0 +1,26 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17-alpine
+        env: {POSTGRES_USER: jobpilot, POSTGRES_PASSWORD: test, POSTGRES_DB: jobpilot}
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U jobpilot" --health-interval 3s --health-retries 20
+    env:
+      POSTGRES_PASSWORD: test
+      POSTGRES_PORT: "5433"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: grep -v pywebview requirements.txt > req.txt && pip install -r req.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: DJANGO_SETTINGS_MODULE=tests.django_settings python manage.py makemigrations --check --dry-run
+      - run: python -m pytest -q

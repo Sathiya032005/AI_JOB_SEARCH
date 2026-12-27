@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from django.contrib.auth.base_user import AbstractBaseUser
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVectorField
 from django.db import models
 from django.utils import timezone
 
@@ -45,6 +47,23 @@ class AppStatus(models.TextChoices):
     NEEDS_ATTENTION = "needs_attention"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    MANUAL = "manual"              # only tracked here: the user applies outside JobPilot
+
+
+class Stage(models.TextChoices):
+    """Where the application stands for the user. AppStatus is about the form automation only."""
+    SAVED = "saved"
+    SHORTLISTED = "shortlisted"
+    RESUME_READY = "resume_ready"
+    IN_PROGRESS = "in_progress"
+    APPLIED = "applied"
+    ASSESSMENT = "assessment"
+    INTERVIEW_SCHEDULED = "interview_scheduled"
+    INTERVIEW_COMPLETED = "interview_completed"
+    OFFER = "offer"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+    ARCHIVED = "archived"
 
 
 class Application(models.Model):
@@ -60,6 +79,11 @@ class Application(models.Model):
     failure_reason = models.TextField(null=True)
     submitted_at = models.DateTimeField(null=True)
     updated_at = models.DateTimeField(auto_now=True)
+    stage = models.CharField(max_length=24, choices=Stage.choices, default=Stage.IN_PROGRESS)
+    notes = models.TextField(default="", blank=True)
+    recruiter = models.TextField(default="", blank=True)
+    interview_at = models.DateTimeField(null=True)
+    follow_up_at = models.DateTimeField(null=True)
 
     class Meta:
         db_table = "applications"
@@ -139,8 +163,10 @@ class JobMatch(models.Model):
     matched = models.JSONField(default=list)
     missing = models.JSONField(default=list)
     note = models.TextField(default="")
-    status = models.CharField(max_length=16, default="new")  # new | applied | hidden
-    found_at = models.DateTimeField(default=timezone.now)
+    status = models.CharField(max_length=16, default="new")  # new | saved | applied | hidden
+    found_at = models.DateTimeField(default=timezone.now)    # last time a search returned it
+    first_seen = models.DateTimeField(default=timezone.now)  # first time
+    details = models.JSONField(default=dict)  # score breakdown, category, reasons
 
     class Meta:
         db_table = "job_matches"
@@ -153,3 +179,198 @@ class UserSearchPreference(models.Model):
 
     class Meta:
         db_table = "user_search_preferences"
+
+
+class ApplicationStageHistory(models.Model):
+    application = models.ForeignKey(Application, models.CASCADE, related_name="history")
+    from_stage = models.CharField(max_length=24, default="", blank=True)
+    to_stage = models.CharField(max_length=24)
+    note = models.TextField(default="", blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "application_stage_history"
+
+
+class UserSettings(models.Model):
+    """AI provider choice, match weights and automation options."""
+    user = models.OneToOneField(User, models.CASCADE, primary_key=True)
+    data = models.JSONField(default=dict)
+
+    class Meta:
+        db_table = "user_settings"
+
+
+class CareerDocument(models.Model):
+    """A tailored resume, cover letter or message. Only an approved one can be exported."""
+    user = models.ForeignKey(User, models.CASCADE)
+    job = models.ForeignKey(Job, models.SET_NULL, null=True)
+    kind = models.CharField(max_length=24)
+    title = models.TextField()
+    content = models.JSONField(default=dict)
+    source = models.CharField(max_length=16, default="template")  # template | ai
+    approved_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "career_documents"
+
+
+class InterviewSession(models.Model):
+    user = models.ForeignKey(User, models.CASCADE)
+    job = models.ForeignKey(Job, models.SET_NULL, null=True)
+    kind = models.CharField(max_length=16)
+    questions = models.JSONField(default=list)
+    answers = models.JSONField(default=list)  # one per answered question, with its feedback
+    created_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "interview_sessions"
+
+
+class KnowledgeDocument(models.Model):
+    user = models.ForeignKey(User, models.CASCADE)
+    title = models.TextField()
+    text = models.TextField()
+    source_url = models.TextField(default="", blank=True)
+    category = models.CharField(max_length=40, default="notes")
+    tags = models.JSONField(default=list)
+    published_on = models.DateField(null=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "knowledge_documents"
+
+
+class KnowledgeChunk(models.Model):
+    """Searchable pieces of one user's own profile, matched jobs and documents."""
+    user = models.ForeignKey(User, models.CASCADE)
+    kind = models.CharField(max_length=16)  # profile | job | document
+    ref = models.CharField(max_length=40)   # e.g. match id
+    position = models.IntegerField()
+    title = models.TextField()
+    url = models.TextField(default="", blank=True)
+    text = models.TextField()
+    sha = models.CharField(max_length=64)
+    embedding = models.JSONField(null=True)
+    embed_model = models.CharField(max_length=80, default="", blank=True)
+
+    class Meta:
+        db_table = "knowledge_chunks"
+        constraints = [models.UniqueConstraint(fields=["user", "kind", "ref", "position"], name="one_chunk_per_position")]
+
+
+class CompanyFollow(models.Model):
+    user = models.ForeignKey(User, models.CASCADE)
+    name = models.CharField(max_length=200)
+    careers_url = models.TextField(default="", blank=True)
+    notes = models.TextField(default="", blank=True)
+    openings = models.JSONField(default=list)
+    history = models.JSONField(default=list)  # [{"date", "count"}], newest last
+    checked_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "company_follows"
+        constraints = [models.UniqueConstraint(fields=["user", "name"], name="follow_company_once")]
+
+
+class Notification(models.Model):
+    user = models.ForeignKey(User, models.CASCADE)
+    kind = models.CharField(max_length=32)
+    title = models.TextField()
+    body = models.TextField(default="", blank=True)
+    page = models.CharField(max_length=32, default="", blank=True)  # app page to open
+    read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "notifications"
+        indexes = [models.Index(fields=["user", "-created_at"], name="notif_user_recent")]
+
+
+class AutomationRun(models.Model):
+    """One row per user, task and period. Inserting it claims the run, so nothing runs twice."""
+    user = models.ForeignKey(User, models.CASCADE)
+    task = models.CharField(max_length=32)
+    period = models.CharField(max_length=40)
+    result = models.TextField(default="", blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "automation_runs"
+        constraints = [models.UniqueConstraint(fields=["user", "task", "period"], name="one_run_per_period")]
+
+
+class AuditLog(models.Model):
+    user = models.ForeignKey(User, models.CASCADE)
+    action = models.CharField(max_length=64)
+    detail = models.TextField(default="", blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "audit_log"
+
+
+class EmployerBoard(models.Model):
+    """A public job board that is read once a day for everyone. The list of boards is companies.DIRECTORY."""
+    key = models.CharField(max_length=120, unique=True)  # 'greenhouse:acme'
+    name = models.CharField(max_length=120)
+    total = models.IntegerField(default=0)
+    refreshed_at = models.DateTimeField(null=True)
+    tried_at = models.DateTimeField(null=True)
+    error = models.CharField(max_length=60, default="", blank=True)
+
+    class Meta:
+        db_table = "employer_boards"
+
+
+class EmployerJob(models.Model):
+    """An opening from an employer board. Not user data: rows go when the employer removes the posting."""
+    board = models.ForeignKey(EmployerBoard, models.CASCADE, related_name="jobs")
+    url = models.TextField()
+    title = models.TextField()
+    company = models.TextField()
+    location = models.TextField(default="", blank=True)
+    remote = models.BooleanField(default=False)
+    posted = models.CharField(max_length=10, default="", blank=True)
+    description = models.TextField(default="", blank=True)
+    tags = models.JSONField(default=list)
+    search = SearchVectorField(null=True)
+
+    class Meta:
+        db_table = "employer_jobs"
+        indexes = [GinIndex(fields=["search"], name="employer_jobs_search")]
+
+
+class RoadmapProgress(models.Model):
+    """One topic the user is learning or has finished. A topic shared by several roadmaps counts in all of them."""
+    user = models.ForeignKey(User, models.CASCADE)
+    topic = models.CharField(max_length=60)
+    status = models.CharField(max_length=10)  # learning | done
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "roadmap_progress"
+        constraints = [models.UniqueConstraint(fields=["user", "topic"], name="one_status_per_topic")]
+
+
+class PracticeRound(models.Model):
+    """A timed set of multiple-choice questions: an aptitude round, a gym level or a roadmap check."""
+    user = models.ForeignKey(User, models.CASCADE)
+    kind = models.CharField(max_length=10)  # aptitude | gym | check
+    topic = models.CharField(max_length=60, default="", blank=True)
+    level = models.IntegerField(default=0)
+    questions = models.JSONField(default=list)
+    answers = models.JSONField(default=list)  # the chosen option per question, null when skipped
+    seconds = models.IntegerField()  # time allowed for the whole round
+    correct = models.IntegerField(default=0)
+    stars = models.IntegerField(default=0)
+    started_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        db_table = "practice_rounds"
+        indexes = [models.Index(fields=["user", "kind", "level"], name="practice_user_kind")]

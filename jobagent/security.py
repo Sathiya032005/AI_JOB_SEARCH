@@ -1,9 +1,19 @@
 """Encryption helpers. Passwords and OTPs are never persisted; only encrypted
 browser session state (cookies/localStorage) is stored, isolated per user+platform."""
+import ipaddress
 import json
+import logging
+import os
 import re
+import socket
+import time
+import uuid
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
+from django.http import HttpResponse
+from django.utils.cache import patch_vary_headers
+from django.utils.decorators import sync_and_async_middleware
 
 from .config import settings
 
@@ -37,23 +47,7 @@ def redact(text: str) -> str:
     return text
 
 
-if __name__ == "__main__":
-    print(Fernet.generate_key().decode())
-
-
 # ------------------------------------------------------------------ passwords
-import hmac  # noqa: E402
-import ipaddress  # noqa: E402
-import logging  # noqa: E402
-import os  # noqa: E402
-import socket  # noqa: E402
-import time  # noqa: E402
-import uuid  # noqa: E402
-from urllib.parse import urlsplit  # noqa: E402
-
-from django.http import HttpResponse  # noqa: E402
-from django.utils.decorators import sync_and_async_middleware  # noqa: E402
-
 _COMMON_PASSWORDS = frozenset("""password password1 password12 password123 passw0rd p@ssw0rd 12345678 123456789
 1234567890 qwertyui qwerty123 qwertyuiop 11111111 1q2w3e4r abc12345 iloveyou1 letmein1 welcome1 welcome123
 admin123 administrator changeme monkey123 dragon123 football1 baseball1 master123 sunshine1 princess1
@@ -75,10 +69,6 @@ def password_problem(password: str, email: str = "") -> str | None:
     if len(local) >= 4 and local in low and len(password) < len(local) + 4:
         return "Password is too similar to your email address"
     return None
-
-
-def safe_equals(a: str, b: str) -> bool:
-    return hmac.compare_digest(a.encode(), b.encode())
 
 
 # ------------------------------------------------------------------ SSRF guard
@@ -167,7 +157,7 @@ _HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    "Permissions-Policy": "geolocation=(), microphone=(), camera=(), payment=()",
+    "Permissions-Policy": "geolocation=(), microphone=(self), camera=(), payment=()",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Content-Security-Policy": "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
 }
@@ -193,7 +183,7 @@ def _finish(request, response, rid: str, started: float):
     origin = request.headers.get("Origin", "").rstrip("/")
     if origin and origin in _cors_origins():
         response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Vary"] = "Origin"
+        patch_vary_headers(response, ["Origin"])
     if request.path != "/healthz":
         _access_log.info("request", extra={"request_id": rid, "method": request.method, "path": request.path,
                                            "status": response.status_code, "ip": client_ip(request),
@@ -226,3 +216,7 @@ def hardening_middleware(get_response):
         rid, t = _request_id(request), time.monotonic()
         return _finish(request, _preflight(request) or get_response(request), rid, t)
     return mw
+
+
+if __name__ == "__main__":
+    print(Fernet.generate_key().decode())

@@ -5,8 +5,8 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
-from jobagent import analytics
-from jobagent.models import Application, AppStatus, Job, JobMatch, User
+from jobagent.jobs import analytics
+from jobagent.models import Application, Job, JobMatch, User
 
 JSON = {"content_type": "application/json"}
 
@@ -62,15 +62,16 @@ def test_stats_empty_and_requires_login():
 @pytest.mark.django_db
 def test_stats_numbers():
     c, h, u = mk_user()
-    m = [mk_match(u, i, sc, missing=ms, status=st) for i, sc, ms, st in [
+    for i, sc, ms, st in [
         (1, 80, ["Docker", "AWS"], "new"), (2, 60, ["Docker"], "applied"),
-        (3, 10, ["Rust"], "hidden"), (4, 70, [], "new")]]
+        (3, 10, ["Rust"], "hidden"), (4, 70, [], "new")]:
+        mk_match(u, i, sc, missing=ms, status=st)
     now = timezone.now()
     for i, (st, ago) in enumerate([("submitted", 0), ("submitted", 8), ("interview", 9), ("failed", 0),
                                    ("cancelled", 0), ("queued", 0)]):
         job = Job.objects.create(canonical_key=f"a{i}", company="C", title="T", url="https://e.com/a", platform="x")
-        a = Application.objects.create(user=u, job=job, status=st,
-                                       submitted_at=now - timedelta(days=ago) if st in ("submitted", "interview") else None)
+        Application.objects.create(user=u, job=job, status=st,
+                                   submitted_at=now - timedelta(days=ago) if st in ("submitted", "interview") else None)
     s = c.get("/me/stats", headers=h).json()
     assert s["applications"]["by_status"] == {"submitted": 2, "interview": 1, "failed": 1, "cancelled": 1, "queued": 1}
     assert s["applications"]["total"] == 6 and s["applications"]["submitted"] == 2
@@ -78,7 +79,7 @@ def test_stats_numbers():
     assert s["top_missing_skills"][0] == {"skill": "Docker", "count": 2}
     assert {t["skill"] for t in s["top_missing_skills"]} == {"Docker", "AWS"}
     assert s["response_rate"] == round(1 / 3, 3)
-    assert s["completion_rate"] == round(2 / 4, 3)  # queued and cancelled are not attempts
+    assert s["completion_rate"] == round(3 / 4, 3)  # a reply means it was sent; queued and cancelled are not attempts
     assert sum(w["applications"] for w in s["per_week"]) == 3
     assert s["per_week"][-1]["applications"] >= 1
     assert s["funnel"]["found"] == 4 and s["funnel"]["applied_marked"] == 1

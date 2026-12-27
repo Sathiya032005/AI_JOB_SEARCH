@@ -7,8 +7,8 @@ pytest.importorskip("playwright")
 
 from asgiref.sync import async_to_sync
 
-from jobagent import workflow as wf
-from jobagent.memory import ApplicationMemory
+from jobagent.applications import workflow as wf
+from jobagent.applications.memory import ApplicationMemory
 from jobagent.models import AppStatus, User
 
 FORM = Path(__file__).with_name("fixtures_form.html").resolve().as_uri()

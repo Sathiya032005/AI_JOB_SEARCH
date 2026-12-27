@@ -9,8 +9,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.management.color import no_style
 from django.db import connection, models, transaction
 
-from jobagent import models as m
-from jobagent.config import settings
+from ... import models as m
+from ...config import settings
 
 ORDER = [m.User, m.Job, m.Application, m.UserApplicationAnswer, m.UserPlatformCredential, m.UserPlatformSession,
          m.UserConsentRecord, m.ApplicationReviewRecord, m.JobMatch, m.UserSearchPreference]

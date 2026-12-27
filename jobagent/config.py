@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -28,8 +28,6 @@ class Settings:
     navigation_timeout_ms: int = int(os.getenv("JOBAGENT_NAV_TIMEOUT_MS", "30000"))
     otp_wait_seconds: int = int(os.getenv("JOBAGENT_OTP_WAIT_S", "300"))
     session_ttl_hours: int = int(os.getenv("JOBAGENT_SESSION_TTL_H", "72"))
-    anthropic_model: str = os.getenv("JOBAGENT_LLM_MODEL", "claude-opus-5-5")
-    use_llm: bool = os.getenv("JOBAGENT_USE_LLM", "0") == "1"
     # Optional job-search keys. Search works without them; these add more results.
     adzuna_app_id: str = os.getenv("ADZUNA_APP_ID", "")
     adzuna_app_key: str = os.getenv("ADZUNA_APP_KEY", "")

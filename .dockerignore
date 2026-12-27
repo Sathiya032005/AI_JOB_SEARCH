@@ -1,0 +1,6 @@
+# The image needs only requirements.txt, manage.py and jobagent/. Keep secrets, data and local files out of the build.
+*
+!requirements.txt
+!manage.py
+!jobagent
+**/__pycache__

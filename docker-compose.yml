@@ -28,6 +28,19 @@ services:
     depends_on:
       db: {condition: service_healthy}
     restart: unless-stopped
+  automation:   # daily searches, company checks and reminders for users who turned them on; never applies to a job
+    build: .
+    command: django-admin automation --pythonpath .
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      JOBAGENT_SECRET_KEY: ${JOBAGENT_SECRET_KEY:?set JOBAGENT_SECRET_KEY in .env}
+      JOBAGENT_ENCRYPTION_KEY: ${JOBAGENT_ENCRYPTION_KEY:?set JOBAGENT_ENCRYPTION_KEY in .env}
+    healthcheck: {disable: true}   # the image's check asks the web server, which doesn't run here
+    depends_on:
+      jobpilot: {condition: service_healthy}   # it creates the tables
+    restart: unless-stopped
   caddy:
     image: caddy:2
     command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to jobpilot:8000

@@ -1,6 +1,6 @@
 import pytest
 
-from jobagent.memory import ApplicationMemory, classify_question
+from jobagent.applications.memory import ApplicationMemory, classify_question
 from jobagent.models import User
 
 pytestmark = pytest.mark.django_db
